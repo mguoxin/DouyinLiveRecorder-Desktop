@@ -37,9 +37,12 @@ for extra in (
         datas.append((str(extra), "."))
 licenses_dir = project_root / "LICENSES"
 if licenses_dir.is_dir():
-    for item in sorted(licenses_dir.iterdir()):
+    # 递归包含 LICENSES 下的全部文件（含 ffmpeg-components\ 子目录），
+    # 保证仅用 PyInstaller 构建时许可材料也完整。
+    for item in sorted(licenses_dir.rglob("*")):
         if item.is_file():
-            datas.append((str(item), "LICENSES"))
+            rel_parent = item.relative_to(project_root).parent
+            datas.append((str(item), str(rel_parent)))
 
 a = Analysis(
     [str(project_root / "build" / "entry.py")],
