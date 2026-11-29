@@ -595,6 +595,8 @@ class SettingsPage(QWidget):
     backup_requested = Signal()
     restore_requested = Signal()
     diagnostics_requested = Signal()
+    open_data_dir_requested = Signal()
+    export_migration_requested = Signal()
 
     def __init__(
         self,
@@ -604,6 +606,8 @@ class SettingsPage(QWidget):
         *,
         backup_enabled: bool = True,
         restore_enabled: bool = True,
+        data_dir: Optional[Path] = None,
+        migration_enabled: bool = False,
         parent=None,
     ) -> None:
         super().__init__(parent)
@@ -650,22 +654,46 @@ class SettingsPage(QWidget):
         self.btn_backup = QPushButton("备份数据")
         self.btn_restore = QPushButton("恢复备份")
         self.btn_diagnostics = QPushButton("导出诊断报告…")
+        self.btn_open_data_dir = QPushButton("打开数据目录")
+        self.btn_export_migration = QPushButton("导出迁移包…")
         self.btn_backup.setEnabled(backup_enabled)
         self.btn_restore.setEnabled(restore_enabled)
+        self.btn_open_data_dir.setEnabled(data_dir is not None)
+        self.btn_export_migration.setEnabled(migration_enabled)
         button_row.addWidget(self.btn_backup)
         button_row.addWidget(self.btn_restore)
         button_row.addWidget(self.btn_diagnostics)
+        button_row.addWidget(self.btn_open_data_dir)
+        button_row.addWidget(self.btn_export_migration)
         button_row.addStretch(1)
         self.save_status = QLabel("")
         self.save_status.setObjectName("SuccessLabel")
         button_row.addWidget(self.save_status)
         data_layout.addLayout(button_row)
+
+        self.data_dir_label = QLabel(
+            f"数据目录：{data_dir}" if data_dir is not None else "数据目录：--"
+        )
+        self.data_dir_label.setObjectName("Muted")
+        self.data_dir_label.setWordWrap(True)
+        self.data_dir_label.setTextInteractionFlags(
+            Qt.TextInteractionFlag.TextSelectableByMouse
+        )
+        self.data_dir_label.setToolTip(
+            "数据库、缩略图与日志保存在此目录。迁移到新电脑时，"
+            "请使用“导出迁移包”，不会包含录制视频与登录凭据。"
+        )
+        data_layout.addWidget(self.data_dir_label)
         layout.addWidget(data_card)
 
         self.btn_save.clicked.connect(self._on_save)
         self.btn_backup.clicked.connect(self.backup_requested.emit)
         self.btn_restore.clicked.connect(self.restore_requested.emit)
         self.btn_diagnostics.clicked.connect(self.diagnostics_requested.emit)
+        self.btn_open_data_dir.clicked.connect(self.open_data_dir_requested.emit)
+        self.btn_export_migration.clicked.connect(
+            self.export_migration_requested.emit
+        )
         self.panel.error_label.hide()
 
     def _on_save(self) -> None:

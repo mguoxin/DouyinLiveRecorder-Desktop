@@ -19,6 +19,42 @@ logger = logging.getLogger(__name__)
 
 _MEDIA_SUFFIXES = {".ts", ".mp4", ".flv", ".mkv", ".m4a", ".aac"}
 _MAX_ORPHAN_REPORT = 500
+_SNIFF_BYTES = 1024
+_MP4_BOXES = {b"ftyp", b"moov", b"mdat", b"free", b"skip", b"wide"}
+
+
+def _sniff_media_problem(path: Path, suffix: str) -> Optional[str]:
+    """只读检查文件头，识别空文件或明显损坏的媒体文件。
+
+    只做轻量格式嗅探，不调用 FFmpeg；返回问题描述，正常时返回 None。
+    """
+    try:
+        with path.open("rb") as handle:
+            head = handle.read(_SNIFF_BYTES)
+    except OSError as exc:
+        return f"无法读取文件: {exc}"
+    if not head:
+        return "文件为空（0 字节）"
+    if suffix == ".ts":
+        if head[0] != 0x47:
+            return "不是有效的 MPEG-TS 文件（缺少同步字节 0x47）"
+        for offset in (188, 376):
+            if len(head) > offset and head[offset] != 0x47:
+                return "MPEG-TS 包同步异常，文件可能已损坏"
+        return None
+    if suffix == ".flv":
+        return None if head.startswith(b"FLV") else "不是有效的 FLV 文件"
+    if suffix in {".mp4", ".m4a"}:
+        if len(head) < 8 or head[4:8] not in _MP4_BOXES:
+            return "不是有效的 MP4/M4A 文件"
+        return None
+    if suffix == ".mkv":
+        return None if head.startswith(b"\x1aE\xdf\xa3") else "不是有效的 MKV 文件"
+    if suffix == ".aac":
+        if not (head[0] == 0xFF and (head[1] & 0xF0) == 0xF0):
+            return "不是有效的 AAC 文件（缺少 ADTS 同步字）"
+        return None
+    return None
 
 
 @dataclass(frozen=True)
@@ -180,19 +216,42 @@ class RecordingLibraryService:
                                 "数据库有记录但磁盘文件不存在",
                             )
                         )
-                    elif (
-                        row.get("file_size") is not None
-                        and path.stat().st_size != int(row["file_size"])
-                    ):
+                    elif path.stat().st_size == 0:
                         issues.append(
                             ConsistencyIssue(
-                                "size_mismatch",
+                                "empty_file",
                                 int(row["id"]),
                                 str(path),
-                                f"记录大小 {row['file_size']} 字节，"
-                                f"实际 {path.stat().st_size} 字节",
+                                "录制文件为空（0 字节）",
                             )
                         )
+                    else:
+                        actual_size = path.stat().st_size
+                        if (
+                            row.get("file_size") is not None
+                            and actual_size != int(row["file_size"])
+                        ):
+                            issues.append(
+                                ConsistencyIssue(
+                                    "size_mismatch",
+                                    int(row["id"]),
+                                    str(path),
+                                    f"记录大小 {row['file_size']} 字节，"
+                                    f"实际 {actual_size} 字节",
+                                )
+                            )
+                        suffix = path.suffix.lower()
+                        if suffix in _MEDIA_SUFFIXES:
+                            problem = _sniff_media_problem(path, suffix)
+                            if problem:
+                                issues.append(
+                                    ConsistencyIssue(
+                                        "invalid_media",
+                                        int(row["id"]),
+                                        str(path),
+                                        problem,
+                                    )
+                                )
             archive_path = row.get("archive_path")
             if archive_path:
                 archived = Path(archive_path)

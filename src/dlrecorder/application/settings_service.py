@@ -205,6 +205,11 @@ class SettingsService:
         self._config = config
         self._credentials = credential_store or CredentialStore(config.data_dir)
 
+    @property
+    def data_dir(self) -> Path:
+        """当前数据目录（数据库、缩略图、日志等所在位置）。"""
+        return self._config.data_dir
+
     def defaults(self) -> AppSettings:
         return AppSettings(
             ffmpeg_path=find_local_ffmpeg(),

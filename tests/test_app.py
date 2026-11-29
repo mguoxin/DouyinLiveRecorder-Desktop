@@ -979,3 +979,12 @@ def test_diagnostics_button_is_wired(app):
     assert page.btn_diagnostics.isEnabled()
 
 
+def test_settings_page_exposes_data_dir_and_migration_entry(app):
+    page = app.main_window.settings_page
+    assert page is not None
+    data_dir = app.config.data_dir
+    assert str(data_dir) in page.data_dir_label.text()
+    assert page.btn_open_data_dir.isEnabled()
+    assert page.btn_export_migration.isEnabled()
+
+

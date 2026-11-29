@@ -34,7 +34,11 @@ from ..application.recording_service import RecordingService
 from ..application.settings_service import AppSettings, SettingsService
 from ..application.statistics_service import StatisticsService
 from ..domain.models import validate_web_rid
-from ..infrastructure.backup import prepare_restore, verify_sqlite
+from ..infrastructure.backup import (
+    export_migration_package,
+    prepare_restore,
+    verify_sqlite,
+)
 from ..infrastructure.db import Database
 from ..infrastructure.diagnostics import (
     DiagnosticsCancelled,
@@ -109,6 +113,7 @@ class MainWindow(QMainWindow):
         self._shutdown_thread: Optional[threading.Thread] = None
         self._shutdown_ok = True
         self._diagnostics_running = False
+        self._migration_running = False
         self._closing_overlay: Optional[QFrame] = None
 
         self.setWindowTitle(f"抖音直播录制工具 v{__version__}")
@@ -181,6 +186,12 @@ class MainWindow(QMainWindow):
                 self._theme,
                 backup_enabled=self._database is not None,
                 restore_enabled=self._database is not None,
+                data_dir=(
+                    self._database.db_path.parent
+                    if self._database is not None
+                    else self._settings_service.data_dir
+                ),
+                migration_enabled=self._database is not None,
             )
         else:
             self.settings_page = None
@@ -286,6 +297,12 @@ class MainWindow(QMainWindow):
             self.settings_page.restore_requested.connect(self._on_restore_database)
             self.settings_page.diagnostics_requested.connect(
                 self._on_export_diagnostics
+            )
+            self.settings_page.open_data_dir_requested.connect(
+                self._on_open_data_dir
+            )
+            self.settings_page.export_migration_requested.connect(
+                self._on_export_migration
             )
             if self._database is None:
                 self.settings_page.btn_backup.setEnabled(False)
@@ -822,6 +839,92 @@ class MainWindow(QMainWindow):
             show_warning(self, "备份失败", f"数据库备份失败：{e}")
             return
         show_info(self, "备份完成", f"数据库已备份到：\n{dest}")
+
+    def _on_open_data_dir(self) -> None:
+        if self._database is None:
+            return
+        path = self._database.db_path.parent
+        if not path.is_dir():
+            show_warning(self, "无法打开", f"数据目录不存在：\n{path}")
+            return
+        QDesktopServices.openUrl(QUrl.fromLocalFile(str(path)))
+
+    def _on_export_migration(self) -> None:
+        """导出迁移包：数据库一致副本 + 缩略图，不含录制视频与凭据。"""
+        if self._database is None or self._migration_running:
+            return
+        data_dir = self._database.db_path.parent
+        default_name = (
+            f"DouyinLiveRecorder-迁移包-{datetime.now():%Y%m%d-%H%M%S}.zip"
+        )
+        path = choose_save_file(
+            self,
+            "导出迁移包",
+            str(data_dir.parent / default_name),
+            ["ZIP 压缩包 (*.zip)"],
+        )
+        if not path:
+            return
+        dest = Path(path)
+        if dest.exists() and not ask_confirm(
+            self,
+            "覆盖文件",
+            "目标文件已存在，是否覆盖？",
+            informative=str(dest),
+            ok_text="覆盖",
+            cancel_text="取消",
+            danger=True,
+        ):
+            return
+
+        result: dict = {}
+
+        def worker() -> None:
+            try:
+                result["path"] = export_migration_package(
+                    self._database,
+                    data_dir,
+                    dest,
+                    app_version=__version__,
+                )
+            except Exception as e:  # noqa: BLE001 - 失败必须转为可读提示
+                logger.exception("导出迁移包失败")
+                result["error"] = str(e)
+
+        self._migration_running = True
+        progress = QProgressDialog("正在导出迁移包…", "取消", 0, 0, self)
+        progress.setWindowTitle("导出迁移包")
+        progress.setWindowModality(Qt.WindowModality.ApplicationModal)
+        progress.setMinimumDuration(0)
+        progress.setAutoClose(False)
+        progress.setAutoReset(False)
+        progress.setCancelButton(None)
+
+        thread = threading.Thread(target=worker, name="migration-export", daemon=True)
+        poll = QTimer(self)
+        poll.setInterval(100)
+
+        def check_finished() -> None:
+            if thread.is_alive():
+                return
+            poll.stop()
+            self._migration_running = False
+            progress.close()
+            if "path" in result:
+                self.status_label.setText("迁移包已导出")
+                show_info(
+                    self,
+                    "导出完成",
+                    f"迁移包已保存到：\n{result['path']}\n\n"
+                    "包含数据库与缩略图；不包含录制视频与登录凭据。",
+                )
+            else:
+                show_warning(self, "导出失败", result.get("error") or "未知错误")
+
+        poll.timeout.connect(check_finished)
+        thread.start()
+        poll.start()
+        progress.show()
 
     def _on_export_diagnostics(self) -> None:
         """用户主动导出诊断包；全程本地生成，不上传。"""

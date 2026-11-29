@@ -19,12 +19,14 @@ def library(tmp_path: Path):
         recordings_dir_provider=lambda: recordings,
         archive_dir_provider=lambda: archive,
     )
+    # 最小合法 MPEG-TS 包，避免一致性检查把测试用假文件误判为损坏。
+    ts_packet = b"\x47" + b"\x00" * 187
 
     def add_recording(
         anchor: str = "主播一",
         web_rid: str = "rid-1",
         *,
-        content: bytes = b"data",
+        content: bytes = ts_packet,
         started_at: str = "2025-01-02T03:04:05Z",
         status: str = "completed",
         filename: str = "clip.ts",
@@ -144,6 +146,19 @@ def test_scan_consistency_clean_library(library):
     report = library.service.scan_consistency()
     assert report.issues == ()
     assert report.orphan_files == 0
+
+
+def test_scan_consistency_detects_empty_and_corrupt_media(library):
+    empty_id, _ = library.add_recording(
+        "主播一", "rid-1", content=b"", filename="empty.ts"
+    )
+    corrupt_id, _ = library.add_recording(
+        "主播二", "rid-2", content=b"not a ts file" * 20, filename="bad.ts"
+    )
+    report = library.service.scan_consistency()
+    found = {(issue.recording_id, issue.kind) for issue in report.issues}
+    assert (empty_id, "empty_file") in found
+    assert (corrupt_id, "invalid_media") in found
 
 
 def test_delete_moves_files_to_recycler_and_marks_deleted(library):

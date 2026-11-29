@@ -179,3 +179,94 @@ def test_database_copy_includes_wal_data(tmp_path):
     ok, message = verify_sqlite(copy)
     assert ok, message
     assert _room_ids(copy) == ["wal-room"]
+
+
+def _make_valid_backup(tmp_path: Path) -> Path:
+    db = Database(tmp_path / "source" / "app.db")
+    try:
+        db.add_room("from-backup", "备份房间")
+        return db.backup_to(tmp_path / "backup.db")
+    finally:
+        db.close()
+
+
+def test_restore_recovers_when_current_database_is_unreadable(tmp_path):
+    """当前库无法读取时，应隔离损坏库并用有效备份完成恢复（FU-002）。"""
+    data_dir = tmp_path / "data"
+    data_dir.mkdir()
+    db_path = data_dir / "app.db"
+    garbage = b"this is not a sqlite database"
+    db_path.write_bytes(garbage)
+
+    backup = _make_valid_backup(tmp_path)
+    prepare_restore(backup, data_dir)
+    result = apply_pending_restore(data_dir)
+
+    assert result is not None and result.applied is True
+    assert result.corrupt_copy is not None and result.corrupt_copy.is_file()
+    assert result.corrupt_copy.read_bytes() == garbage
+    assert result.corrupt_copy.name.startswith("app.db.corrupt-")
+    assert result.safety_copy is None
+    assert _room_ids(db_path) == ["from-backup"]
+    assert not (data_dir / RESTORE_REQUEST_NAME).exists()
+
+
+def test_restore_recovers_when_current_database_fails_integrity(tmp_path):
+    """当前库可打开但校验失败时，同样隔离后继续恢复。"""
+    data_dir = tmp_path / "data"
+    data_dir.mkdir()
+    db_path = data_dir / "app.db"
+    conn = sqlite3.connect(str(db_path))
+    try:
+        conn.execute("CREATE TABLE rooms (id INTEGER PRIMARY KEY)")
+        conn.commit()
+    finally:
+        conn.close()
+
+    backup = _make_valid_backup(tmp_path)
+    prepare_restore(backup, data_dir)
+    result = apply_pending_restore(data_dir)
+
+    assert result is not None and result.applied is True
+    assert result.corrupt_copy is not None and result.corrupt_copy.is_file()
+    assert _room_ids(db_path) == ["from-backup"]
+    # 无效的“安全副本”不应作为可用备份留在 backups 目录。
+    assert not list((data_dir / "backups").glob("pre-restore-*.db"))
+
+
+def test_export_migration_package_contains_db_thumbnails_and_manifest(tmp_path):
+    """迁移包包含数据库与缩略图、排除录制视频，并带可读清单。"""
+    import zipfile
+
+    from dlrecorder.infrastructure.backup import export_migration_package
+
+    data_dir = tmp_path / "data"
+    db = Database(data_dir / "app.db")
+    db.add_room("mig-room", "迁移主播")
+    thumbnails = data_dir / "thumbnails"
+    thumbnails.mkdir(parents=True)
+    (thumbnails / "1.jpg").write_bytes(b"jpeg-bytes")
+    (data_dir / "recordings").mkdir()
+    (data_dir / "recordings" / "clip.ts").write_bytes(b"\x47" + b"\x00" * 187)
+    dest = tmp_path / "migration.zip"
+    try:
+        out = export_migration_package(db, data_dir, dest, app_version="1.1.0")
+    finally:
+        db.close()
+
+    assert out == dest and dest.is_file()
+    assert not list(tmp_path.glob("*.part"))
+    with zipfile.ZipFile(dest) as archive:
+        names = set(archive.namelist())
+        assert {"app.db", "manifest.json", "thumbnails/1.jpg"} <= names
+        assert not any(name.startswith("recordings/") for name in names)
+        manifest = json.loads(archive.read("manifest.json").decode("utf-8"))
+        assert manifest["format"] == "dlr-migration-package"
+        assert manifest["app_version"] == "1.1.0"
+        assert manifest["database"]["rooms"] == 1
+        assert manifest["thumbnails"]["count"] == 1
+        archive.extract("app.db", tmp_path / "extracted")
+
+    ok, message = verify_sqlite(tmp_path / "extracted" / "app.db")
+    assert ok, message
+    assert _room_ids(tmp_path / "extracted" / "app.db") == ["mig-room"]
