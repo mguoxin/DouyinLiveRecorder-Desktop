@@ -30,6 +30,13 @@
 - 修复前候选包保留备查：`DouyinLiveRecorder-v1.0.0-candidate.zip`（109,699,513 字节，SHA-256 `B59250227EBE51D7CBF283121F6555416FB3BB78913EFF485FA9DBB914A40C96`）。
 - 未验证项与风险在 `docs/releases/v1.0.0/FINAL-RELEASE-AUDIT.md` 与 `V1.0.0-DELIVERY-REPORT.md` 中如实列出。
 
+### 维护更新（2026-11-29）
+
+- 修复 FU-002：当前数据库损坏时，把 `app.db` 及 `-wal`/`-shm` 隔离为 `app.db.corrupt-<时间戳>` 保留现场，再使用有效备份恢复；数据库被占用时不隔离、不生成空库，恢复失败会回放隔离库。
+- 新增 `tests/test_restore_failure_injection.py`（11 项失败注入）；全量回归 **577 passed / 0 failed / 0 skipped**。
+- 维护候选包：`dist\DouyinLiveRecorder-v1.0.0-candidate-r4.zip`（109,704,010 字节，SHA-256 `7D6FE1714DD200B853C415ED1E23960999D1992F322A99CA07AB03CDFD10E7F6`）。
+- 范围说明：仅修复 v1.0.0 原有恢复功能；v1.1.0 的迁移包、媒体嗅探、数据目录 UI 等新增功能未纳入。详见 `docs/releases/v1.0.0/V1.0.0-MAINTENANCE-REPORT.md`。
+
 ## [0.5.0] - 候选（2026-11-28）
 
 ### 新增
