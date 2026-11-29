@@ -37,6 +37,15 @@
 - 维护候选包：`dist\DouyinLiveRecorder-v1.0.0-candidate-r4.zip`（109,704,010 字节，SHA-256 `7D6FE1714DD200B853C415ED1E23960999D1992F322A99CA07AB03CDFD10E7F6`）。
 - 范围说明：仅修复 v1.0.0 原有恢复功能；v1.1.0 的迁移包、媒体嗅探、数据目录 UI 等新增功能未纳入。详见 `docs/releases/v1.0.0/V1.0.0-MAINTENANCE-REPORT.md`。
 
+### r4 最终候选验收（2026-11-29）
+
+- 基线复核：`maintenance/v1.0.x` @ `2a2d8af`；r1–r4 候选包 SHA-256 与只读冻结状态一致；自包含备份 10/10 校验通过、`git bundle verify` 完整。
+- 全量回归：**577 passed / 0 failed / 0 skipped**（285.63s）；远端 CI run `46233341730` success。
+- 安装/升级/卸载：57/57 检查通过；r3→r4 合成测试库的房间、设置、录制与媒体信息保持一致，Schema v4、`integrity_check` 通过，升级中断可恢复；外部数据目录与录制文件在卸载后保留且哈希不变。
+- 打包 E2E：录制文件增长、强杀后续录 2 段、重启保留、两次退出码 0；损坏库隔离后从有效备份恢复。
+- 24h 长稳：本次未完成完整 24 小时，按规则标记 **INTERRUPTED**，不判定 PASS。
+- 详见 `docs/releases/v1.0.0/V1.0.0-R4-FINAL-ACCEPTANCE.md`。
+
 ## [0.5.0] - 候选（2026-11-28）
 
 ### 新增
