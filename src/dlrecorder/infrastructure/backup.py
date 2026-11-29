@@ -3,14 +3,16 @@
 恢复采用“下次启动时替换”的方式，避免在监控/录制运行期间替换正在使用的数据库：
 1. 界面只登记恢复请求，不直接改动当前数据库。
 2. 应用启动时、打开数据库之前应用请求。
-3. 替换前先做完整性校验并为当前数据库创建安全副本；任一步失败则不替换。
-4. 全程不删除录制文件，也不删除旧数据库的安全副本。
+3. 替换前先为当前数据库创建安全副本并校验；副本校验失败说明当前库已损坏，
+   此时把当前库重命名为 `app.db.corrupt-<时间戳>` 保留现场，再继续用备份恢复。
+4. 全程不删除录制文件，也不删除旧数据库的安全副本或损坏库现场。
 """
 from __future__ import annotations
 
 import json
 import logging
 import os
+import shutil
 import sqlite3
 from dataclasses import dataclass
 from datetime import datetime
@@ -21,6 +23,7 @@ logger = logging.getLogger(__name__)
 
 RESTORE_REQUEST_NAME = "restore_request.json"
 REQUIRED_TABLES = {"rooms", "monitor_sessions", "recordings", "settings"}
+_COPY_LOCK_TIMEOUT_S = 5.0
 
 
 @dataclass(frozen=True)
@@ -28,6 +31,11 @@ class RestoreResult:
     applied: bool
     message: str
     safety_copy: Optional[Path] = None
+    corrupt_copy: Optional[Path] = None
+
+
+class DatabaseBusyError(RuntimeError):
+    """数据库被其他进程占用，不能安全读取或替换。"""
 
 
 def verify_sqlite(path: Path) -> tuple[bool, str]:
@@ -72,6 +80,22 @@ def _copy_database(src: Path, dest: Path) -> None:
     异常退出后做安全副本时必须包含这部分数据。源库以普通读写方式打开，
     SQLite 会按正常启动流程完成 WAL 恢复；复制不改动源库内容。
     """
+    # sqlite3 的 backup() 在源库被其他连接排他锁定时会无限重试，无法设置超时；
+    # 先用带 busy_timeout 的只读探测快速失败，避免应用启动被长期卡住。
+    probe = sqlite3.connect(str(src), timeout=_COPY_LOCK_TIMEOUT_S)
+    try:
+        probe.execute("SELECT COUNT(*) FROM sqlite_master").fetchone()
+    except sqlite3.OperationalError as e:
+        if "locked" in str(e).lower() or "busy" in str(e).lower():
+            raise DatabaseBusyError(
+                f"数据库正被其他进程占用，暂时无法读取: {e}"
+            ) from e
+        # 其他错误（如文件损坏）交由后续复制流程报告，避免误判为“被占用”。
+    except sqlite3.DatabaseError:
+        pass
+    finally:
+        probe.close()
+
     source = sqlite3.connect(str(src))
     try:
         target = sqlite3.connect(str(dest))
@@ -82,6 +106,66 @@ def _copy_database(src: Path, dest: Path) -> None:
             target.close()
     finally:
         source.close()
+
+
+def _quarantine_database(db_path: Path, target: Path) -> None:
+    """把损坏的数据库及其 WAL/SHM 移到隔离名，保留现场用于追溯。"""
+    os.replace(db_path, target)
+    for suffix in ("-wal", "-shm"):
+        sidecar = Path(str(db_path) + suffix)
+        if not sidecar.exists():
+            continue
+        try:
+            os.replace(sidecar, Path(str(target) + suffix))
+        except OSError:
+            logger.warning("隔离数据库附属文件失败: %s", sidecar, exc_info=True)
+
+
+def _restore_quarantined(db_path: Path, target: Path) -> bool:
+    """恢复失败时尝试把隔离的损坏库放回原位，避免误生成空数据库。"""
+    if db_path.exists() or not target.exists():
+        return False
+    try:
+        os.replace(target, db_path)
+    except OSError:
+        logger.warning("放回隔离数据库失败: %s", target, exc_info=True)
+        return False
+    for suffix in ("-wal", "-shm"):
+        sidecar = Path(str(target) + suffix)
+        if sidecar.exists():
+            try:
+                os.replace(sidecar, Path(str(db_path) + suffix))
+            except OSError:
+                logger.warning("放回数据库附属文件失败: %s", sidecar, exc_info=True)
+    return True
+
+
+def _settle_sidecar_snapshots(
+    corrupt_copy: Path, snapshots: dict[str, Path]
+) -> None:
+    """把预先复制的 -wal/-shm 归入损坏库现场，避免被 SQLite 删除而丢失。"""
+    for suffix, snapshot in list(snapshots.items()):
+        target = Path(str(corrupt_copy) + suffix)
+        if target.exists():
+            # 隔离时已移动成功，快照只是副本。
+            try:
+                snapshot.unlink()
+            except OSError:
+                logger.warning("清理附属文件快照失败: %s", snapshot, exc_info=True)
+            continue
+        try:
+            os.replace(snapshot, target)
+        except OSError:
+            logger.warning("保存附属文件快照失败: %s", snapshot, exc_info=True)
+
+
+def _cleanup_sidecar_snapshots(snapshots: dict[str, Path]) -> None:
+    for snapshot in snapshots.values():
+        try:
+            if snapshot.exists():
+                snapshot.unlink()
+        except OSError:
+            logger.warning("清理附属文件快照失败: %s", snapshot, exc_info=True)
 
 
 def prepare_restore(backup_path: Path, data_dir: Path) -> Path:
@@ -114,6 +198,8 @@ def apply_pending_restore(data_dir: Path) -> Optional[RestoreResult]:
     db_path = data_dir / "app.db"
     restore_tmp = data_dir / "app.db.restore.tmp"
     safety_copy: Optional[Path] = None
+    corrupt_copy: Optional[Path] = None
+    sidecar_snapshots: dict[str, Path] = {}
     try:
         payload = json.loads(target.read_text(encoding="utf-8"))
         backup_path = Path(payload["backup_path"])
@@ -125,12 +211,60 @@ def apply_pending_restore(data_dir: Path) -> Optional[RestoreResult]:
         backups_dir.mkdir(parents=True, exist_ok=True)
         if db_path.exists():
             stamp = datetime.now().strftime("%Y%m%d_%H%M%S")
-            safety_copy = backups_dir / f"pre-restore-{stamp}.db"
-            _copy_database(db_path, safety_copy)
-            ok_safety, message_safety = verify_sqlite(safety_copy)
-            if not ok_safety:
-                raise RuntimeError(f"当前数据库安全副本校验失败: {message_safety}")
+            # SQLite 打开损坏的主库时会自行删除 -wal/-shm；先复制一份用于留痕，
+            # 否则“保留现场”会丢失这两类文件。
+            for suffix in ("-wal", "-shm"):
+                live = Path(str(db_path) + suffix)
+                if not live.exists():
+                    continue
+                snapshot = backups_dir / f"pre-restore-{stamp}{suffix}"
+                try:
+                    shutil.copy2(live, snapshot)
+                    sidecar_snapshots[suffix] = snapshot
+                except OSError:
+                    logger.warning("备份数据库附属文件失败: %s", live, exc_info=True)
+            candidate = backups_dir / f"pre-restore-{stamp}.db"
+            safety_reason = ""
+            try:
+                _copy_database(db_path, candidate)
+                ok_safety, message_safety = verify_sqlite(candidate)
+                if not ok_safety:
+                    safety_reason = message_safety
+            except DatabaseBusyError:
+                # 数据库被占用时不能替换，也不能误判为损坏库；直接走失败路径。
+                try:
+                    if candidate.exists():
+                        candidate.unlink()
+                except OSError:
+                    logger.warning("清理未完成的安全副本失败: %s", candidate, exc_info=True)
+                raise
+            except Exception as e:  # noqa: BLE001 - 当前库损坏时无法生成安全副本
+                safety_reason = str(e)
+            if safety_reason:
+                # 当前数据库已损坏：保留现场（重命名而非删除），继续用备份恢复。
+                corrupt_copy = data_dir / f"app.db.corrupt-{stamp}"
+                _quarantine_database(db_path, corrupt_copy)
+                _settle_sidecar_snapshots(corrupt_copy, sidecar_snapshots)
+                try:
+                    if candidate.exists():
+                        candidate.unlink()
+                except OSError:
+                    logger.warning("清理无效安全副本失败: %s", candidate, exc_info=True)
+                logger.warning(
+                    "当前数据库已损坏（%s），已隔离为 %s，继续从备份恢复",
+                    safety_reason,
+                    corrupt_copy,
+                )
+            else:
+                safety_copy = candidate
+                _cleanup_sidecar_snapshots(sidecar_snapshots)
 
+        # 上次恢复可能留下半成品临时文件；先清理，避免在损坏文件上继续写入。
+        if restore_tmp.exists():
+            try:
+                restore_tmp.unlink()
+            except OSError as e:
+                raise RuntimeError(f"无法清理上次恢复的临时文件: {e}") from e
         _copy_database(backup_path, restore_tmp)
         ok_copy, message_copy = verify_sqlite(restore_tmp)
         if not ok_copy:
@@ -140,10 +274,30 @@ def apply_pending_restore(data_dir: Path) -> Optional[RestoreResult]:
         # 旧数据库的 WAL/SHM 与恢复后的主库不匹配，必须删除。
         for suffix in ("-wal", "-shm"):
             sidecar = Path(str(db_path) + suffix)
-            if sidecar.exists():
+            if not sidecar.exists():
+                continue
+            try:
                 sidecar.unlink()
+            except OSError:
+                logger.warning("清理旧数据库附属文件失败: %s", sidecar, exc_info=True)
 
-        target.unlink()
+        try:
+            target.unlink()
+        except OSError:
+            logger.warning("删除恢复请求文件失败: %s", target, exc_info=True)
+
+        if corrupt_copy is not None:
+            logger.warning(
+                "已从备份恢复数据库: %s（原数据库已损坏，现场保留: %s）",
+                backup_path,
+                corrupt_copy,
+            )
+            return RestoreResult(
+                True,
+                f"已从备份恢复数据库（原数据库已损坏，现场保留为 {corrupt_copy.name}）",
+                safety_copy,
+                corrupt_copy,
+            )
         logger.warning(
             "已从备份恢复数据库: %s（当前数据库安全副本: %s）", backup_path, safety_copy
         )
@@ -160,4 +314,9 @@ def apply_pending_restore(data_dir: Path) -> Optional[RestoreResult]:
                 restore_tmp.unlink()
         except OSError:
             logger.warning("清理恢复临时文件失败: %s", restore_tmp, exc_info=True)
-        return RestoreResult(False, f"恢复失败，已保留当前数据库: {e}", safety_copy)
+        if corrupt_copy is not None and _restore_quarantined(db_path, corrupt_copy):
+            corrupt_copy = None
+        _cleanup_sidecar_snapshots(sidecar_snapshots)
+        return RestoreResult(
+            False, f"恢复失败，已保留当前数据库: {e}", safety_copy, corrupt_copy
+        )
