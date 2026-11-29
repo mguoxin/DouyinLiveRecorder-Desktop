@@ -26,7 +26,13 @@ for extra in (
 ):
     if extra.is_file():
         datas.append((str(extra), "ffmpeg"))
-for extra in (project_root / "LICENSE", project_root / "THIRD_PARTY_NOTICES.txt"):
+for extra in (
+    project_root / "LICENSE",
+    project_root / "THIRD_PARTY_NOTICES.txt",
+    project_root / "SOURCE-MANIFEST.csv",
+    project_root / "FFMPEG-SOURCE-OFFER.txt",
+    project_root / "README.md",
+):
     if extra.is_file():
         datas.append((str(extra), "."))
 licenses_dir = project_root / "LICENSES"

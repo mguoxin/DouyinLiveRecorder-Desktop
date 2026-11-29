@@ -1,6 +1,6 @@
 DouyinLiveRecorder-Desktop 第三方组件与许可说明
 
-本程序（DouyinLiveRecorder-Desktop 0.4.2）以 Windows onedir 形式分发。
+本程序（DouyinLiveRecorder-Desktop 1.0.0）以 Windows onedir 便携形式分发。
 随包包含或运行时使用以下第三方组件。各组件的版权与许可归其各自权利人所有。
 
 本项目自身源码以 MIT License 发布，全文见包内 LICENSE（仓库根目录同名文件）。
@@ -23,6 +23,7 @@ DouyinLiveRecorder-Desktop 第三方组件与许可说明
   ffmpeg-components\       上述组件的 94 份上游许可原文
   FFmpeg 的许可与构建说明见 ffmpeg\LICENSE 与 ffmpeg\README.txt
   对应源码清单与获取方式见包内 SOURCE-MANIFEST.csv 与 FFMPEG-SOURCE-OFFER.txt
+  （随包根目录提供；19 份对应源码归档与校验值随 GitHub Release 附件提供）
 
 1. Python 运行时
    - 组件：Python 3.12（含标准库，如 urllib、sqlite3、asyncio、logging、subprocess）
@@ -38,6 +39,11 @@ DouyinLiveRecorder-Desktop 第三方组件与许可说明
    - 合规说明：本程序未修改 Qt/PySide6/shiboken6，仅以动态链接方式使用；
      相关 DLL 位于 _internal\ 下，用户可直接以自行编译的同版本库替换，
      无需修改或重新链接本程序。分发时保留本声明与许可全文。
+   - 对应源码与书面要约：Qt 6 / PySide6 / shiboken6 的对应源码可从
+     https://download.qt.io/official_releases/QtForPython/ 与
+     https://code.qt.io/cgit/pyside/pyside-setup.git/ 按相同版本取得；
+     如网络受限，可在项目仓库 Issues 提交 “Source request: v1.0.0 (Qt/PySide6)”
+     索取，本项目承诺在收到请求后提供对应版本源码归档或下载指引。
 
 3. FFmpeg
    - 组件：FFmpeg n9.0.2-61-gd59078794d（BtbN win64 LGPL 共享库构建）

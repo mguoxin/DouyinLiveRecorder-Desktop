@@ -25,7 +25,7 @@ try {
     }
     # 许可材料同时放到发布根目录，便于用户在不进入 _internal 的情况下查看。
     $distDir = Join-Path $root "dist\DouyinLiveRecorder"
-    foreach ($name in @("LICENSE", "THIRD_PARTY_NOTICES.txt")) {
+    foreach ($name in @("LICENSE", "THIRD_PARTY_NOTICES.txt", "SOURCE-MANIFEST.csv", "FFMPEG-SOURCE-OFFER.txt", "README.md")) {
         $src = Join-Path $root $name
         if (Test-Path $src) { Copy-Item -LiteralPath $src -Destination $distDir -Force }
     }

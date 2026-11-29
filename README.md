@@ -1,31 +1,30 @@
 # 抖音直播监控与录制工具（Windows 桌面版）
 
-[![Release](https://img.shields.io/badge/release-v0.4.1-blue)](https://github.com/mguoxin/DouyinLiveRecorder-Desktop/releases/tag/v0.4.1)
+[![Release](https://img.shields.io/badge/release-v1.0.0-blue)](https://github.com/mguoxin/DouyinLiveRecorder-Desktop/releases/tag/v1.0.0)
 [![Platform](https://img.shields.io/badge/platform-Windows%20x64-lightgrey)]()
 [![Python](https://img.shields.io/badge/python-3.12-blue)]()
 
 Windows 10 / 11 桌面端抖音直播监控与录制工具：图形界面管理直播间、多房间并发监控、
-FFmpeg 录制与自动续录；安装包内置 FFmpeg，解压即用。
+FFmpeg 录制与自动续录；内置 FFmpeg，解压即用。
 
 ## 下载与安装
 
-> **当前正式版本：v0.4.1（Windows x64 便携版）**。
-> 当前源码已推进至 **v1.0.0 候选**（分支 `feat/v1.0.0`），尚未创建标签或正式发布；
-> 对外下载仍以 v0.4.1 为准。v1.0.0 新增媒体资产、自动化规则、统计与更新检查，
-> 并将数据库升级到 Schema v4（自动迁移，迁移前自动备份）。
-> 下载入口：<https://github.com/mguoxin/DouyinLiveRecorder-Desktop/releases/tag/v0.4.1>
+> **当前正式版本：v1.0.0（Windows x64 便携版）**。
+> 下载入口：<https://github.com/mguoxin/DouyinLiveRecorder-Desktop/releases/tag/v1.0.0>
 
-- 正式包：`DouyinLiveRecorder-0.4.1-win64.zip`（109,797,739 字节），
-  SHA-256 `2C21A212515357587E510B43F3DE55531A3899391A417DA54B746A7812617C95`。
-- 同一 Release 附带内置 FFmpeg 所静态链接的 LGPL 组件源码归档（19 份）、
+- 正式包：`DouyinLiveRecorder-v1.0.0-win64.zip`（onedir 便携版）。
+  文件大小与 SHA-256 见该 Release 附件 `SHA256SUMS.txt`
+  （仓库内 `release\v1.0.0-SHA256SUMS.txt` 同值）。
+- 同一 Release 附带内置 FFmpeg 所静态链接的 LGPL 组件对应源码归档（19 份）、
   源码清单与校验和；许可全文与获取方式见包内 `THIRD_PARTY_NOTICES.txt`、
   `LICENSES\`、`SOURCE-MANIFEST.csv` 与 `FFMPEG-SOURCE-OFFER.txt`。
 - **v0.4.0 的二进制已暂停公开下载**（其 GPLv3 静态构建的完整对应源码未能取得并验证），
   该 Release 保留为 Draft、附件未删除；详见
   [V0.4.0-ASSET-WITHDRAWAL-RECORD.md](docs/audit/V0.4.0-ASSET-WITHDRAWAL-RECORD.md)。
-- 从源码运行 / 自行构建：见下文「开发与构建」。
+- 从源码运行 / 自行构建：见下文「打包」。
 - 安装：解压到任意可写目录，双击 `DouyinLiveRecorder.exe`。onedir 便携版，
-  无需安装 Python 或 FFmpeg，不写注册表。
+  无需安装 Python 或 FFmpeg，不写注册表；**不提供独立安装器**，
+  “卸载”即删除程序目录——请先备份 `data\`，详见「已知问题」与「数据与文件」。
 - 首次使用：侧边栏「直播间」→「添加直播间」→ 粘贴直播间链接或数字 ID → 开始监控 / 录制。
 - 系统要求：Windows 10 / 11 x64。
 
@@ -45,17 +44,24 @@ FFmpeg 录制与自动续录；安装包内置 FFmpeg，解压即用。
 
 ## 已知问题
 
-- **P2-01（仅影响显示）**：直播自然结束、自动续录重试耗尽，或在等待续录期间手动停止时，
-  状态栏与运行日志可能显示「录制结束 status=completed size=0」。该事件描述的是**整场会话结束**，
-  并不代表文件丢失；录制文件、录制历史（数据库）与进程清理均正确。
-  **已在 v0.4.1 修复**：会话结束事件与分段结束事件已分离（`scope=session` / `scope=segment`）。
+- **便携版数据风险**：程序默认把数据库、日志与录制文件放在程序目录下的 `data\`；
+  直接删除程序目录会一并删除这些数据。升级、迁移或删除程序前请先备份 `data\`
+  （或使用界面中的「备份数据」）；程序本身不会自动删除任何录制文件。
+- **未签名 EXE**：当前未进行 Windows 代码签名，首次运行可能触发 SmartScreen“未知发布者”提示。
+- **24 小时长稳未完成**：发布前仅完成 42 分 37 秒持续观察（INTERRUPTED，
+  未达到 24 小时）以及一次 62.85 分钟真实抖音直播录制（PASS）；
+  不能据此宣称 24 小时长稳通过。
 - 解析主链路依赖抖音公开接口与签名规则，接口变化时需要同步上游引擎；旧页面解析回退链路仍可独立工作。
-- 低配机器（i3 / 4GB）真机验收尚未执行，目前只有 2 核亲和性限制下的模拟基准结果。
+- 低配机器（i3 / 4GB）、Windows 10、多显示器/高 DPI 尚未真机验收；
+  目前只有 2 核亲和性限制下的模拟基准结果。
 - 退出时窗口可能短暂无响应：正在按 q → terminate → kill 顺序停止 FFmpeg，属正常收尾。
+- 完整问题清单与状态见 [docs/FOLLOW_UP_ISSUES.md](docs/FOLLOW_UP_ISSUES.md)。
 
 ## 文档
 
-- [0.4.1 发布说明](docs/RELEASE_0.4.1.md) · [0.4.0 发布说明](docs/RELEASE_0.4.0.md) · [项目状态](docs/PROJECT_STATUS.md)
+- [v1.0.0 发布说明](docs/releases/v1.0.0/V1.0.0-RELEASE-NOTES.md) ·
+  [第三方许可审查](docs/releases/v1.0.0/V1.0.0-LICENSE-AUDIT.md) ·
+  [0.4.1 发布说明](docs/RELEASE_0.4.1.md) · [项目状态](docs/PROJECT_STATUS.md)
 - [第三方组件与许可说明](THIRD_PARTY_NOTICES.txt)
 - 版本沿革：0.3.1 链接解析修复见 [docs/FIX_0.3.1_URL_PARSING.md](docs/FIX_0.3.1_URL_PARSING.md)，
   0.3.0 见 [DELIVERY_0.3.0.md](docs/DELIVERY_0.3.0.md)，0.2.0 见
@@ -144,7 +150,8 @@ FFmpeg 录制与自动续录；安装包内置 FFmpeg，解压即用。
 
 ## 数据与文件
 
-- 数据库：`data/app.db`（SQLite，Schema V2）。源码运行位于当前工作目录；打包程序位于 `DouyinLiveRecorder.exe` 同级的 `data\`。
+- 数据库：`data/app.db`（SQLite，Schema V4；从旧版本启动时自动迁移，迁移前自动备份）。
+  源码运行位于当前工作目录；打包程序位于 `DouyinLiveRecorder.exe` 同级的 `data\`。
 - 录制文件：`data/recordings/`。
 - 日志：`data/logs/`。
 - 进程登记表：`data/runtime/ffmpeg_processes.json`（仅记录本应用启动的录制进程身份，用于异常退出后的遗留进程识别）。
@@ -159,8 +166,10 @@ FFmpeg 录制与自动续录；安装包内置 FFmpeg，解压即用。
 .venv\Scripts\python.exe -m pytest -q
 ```
 
-当前回归：**284 passed**。测试默认 `DLR_PARSER=mock`，不发起真实抖音请求；
+当前回归：**577 passed / 0 failed / 0 skipped**（Windows 11，Python 3.12.16）。
+测试默认 `DLR_PARSER=mock`，不发起真实抖音请求；
 其中真实 FFmpeg 测试使用项目内置 FFmpeg 与本地生成媒体/本地限速 HTTP 流。
+验收与真实直播证据见 [v1.0.0 发布说明](docs/releases/v1.0.0/V1.0.0-RELEASE-NOTES.md)。
 
 0.3.0 新增回归：进程登记表与归属核验（14 项）、Job Object 关闭即终止子进程、
 活动分段登记与陈旧登记清理、清晰度默认/往返/非法回退、Cookie DPAPI 加密与清除、
@@ -201,7 +210,7 @@ WAL 存在时安全副本仍包含已提交数据。0.1.1 新增 4 项链接输�
   历史中同一场直播可能对应多条记录；每个文件均可独立播放。
 - 退出时窗口短暂无响应：正在按 q → terminate → kill 的顺序停止 FFmpeg，属正常收尾。
 
-## 打包（已验证构建与冒烟启动）
+## 打包
 
 PyInstaller 6.22.3 已安装到项目虚拟环境，构建命令：
 
@@ -212,41 +221,40 @@ PyInstaller 6.22.3 已安装到项目虚拟环境，构建命令：
 
 产物：`dist\DouyinLiveRecorder\DouyinLiveRecorder.exe`（onedir，无控制台窗口）。
 
-正式发布包：`DouyinLiveRecorder-0.4.1-win64.zip`（109,797,739 字节），随 v0.4.1 Release 公开下载；
-构建方法同上。
-包内包含程序本体、内置 FFmpeg（LGPL 共享构建）、README、`THIRD_PARTY_NOTICES.txt` 与
-`LICENSES\` 下的第三方许可全文（含 LGPL-2.0/2.1/3.0 与各组件许可原文）、
-`FFMPEG-COMPONENT-NOTICES.txt`、`SOURCE-MANIFEST.csv` 与 `FFMPEG-SOURCE-OFFER.txt`；
-不包含开发环境、测试产物、数据库或任何用户数据。校验和见 Release 附件
-`v0.4.1-SHA256SUMS.txt`（仓库内 `release\v0.4.1-SHA256SUMS.txt` 同值）。
+v1.0.0 正式发布包：`DouyinLiveRecorder-v1.0.0-win64.zip`，构建自
+`maintenance/v1.0.x` 的发布提交；提交 SHA、字节数与 SHA-256 见
+[docs/releases/v1.0.0/V1.0.0-RELEASE-NOTES.md](docs/releases/v1.0.0/V1.0.0-RELEASE-NOTES.md)
+与 Release 附件 `SHA256SUMS.txt`。
+包内包含程序本体、内置 FFmpeg（LGPL 共享构建）、`README.md`、`LICENSE`、
+`THIRD_PARTY_NOTICES.txt`、`SOURCE-MANIFEST.csv`、`FFMPEG-SOURCE-OFFER.txt` 与
+`LICENSES\` 下的第三方许可全文（含 LGPL-2.0/2.1/3.0 与各组件许可原文）；
+不包含开发环境、测试产物、数据库或任何用户数据。
 
-已验证（2026-11-16，本开发机）：
+已验证（2026-11-29，本开发机 Windows 11）：
 
-- 从临时工作目录启动成功，自动创建 `data\app.db` 与 `data\logs\app.log`；
-- 关闭主窗口后进程正常退出，退出码 0；
-- 目录中包含 Qt 平台插件（`qwindows.dll` 等）；
-- FFmpeg 9.0.2 已打包到 `_internal\ffmpeg\bin\ffmpeg.exe`，启动日志显示自动使用该路径；
-- 真实窗口端到端验证（本地媒体 Mock 流）：添加房间、显示 LIVE、自动录制生成 2.4MB TS、历史“已完成”、退出码 0；
-- 打包程序真实端到端（真实解析器 + 真实抖音流，隔离目录）：房间 `95694179922` 显示 `LIVE/SUCCESS`，自动录制 23,837,836 字节 TS，历史“已完成 22.7 MB”，停止监控后 Session 为 `stopped`，进程退出码 0；
-- 用户指定真实直播间（`web_rid=95694179922`）：生产解析器连续得到 `SUCCESS / status=2 / 有流地址`；两次隔离短时录制均为 `completed`，最终验证文件 1,139,844 字节，包含视频和音频，Session 关联与线程关闭正常；
-- 未开播房间（`web_rid=1`）：连续两次 `SUCCESS / status=4 / 无流地址`，据此登记 `status=4 -> OFFLINE_CONFIRMED`；无效 ID 返回 `API_MALFORMED`，不会误判直播；
-- 真实测试使用临时目录，未读取或改写正式 `data\app.db`；打包产物已重建包含真实解析修复；
-- 本机基准：初始化约 0.08s，20 房间监控峰值工作集约 60MB，关闭约 0.01s。
+- 打包程序全新解压启动、数据目录与数据库初始化、正常退出码 0；
+- 打包端到端（本地合成流）：添加房间 → 监控 → 自动录制 → 强杀 FFmpeg 续录 2 段 →
+  重启保留 → 退出码 0；损坏库隔离后从有效备份恢复；
+- 真实抖音直播录制（授权单房间，匿名）：62.85 分钟，文件 3,088,316,796 字节，
+  容器与音视频流、数据库、媒体库一致性检查通过（详见发布说明）。
 
-尚未验证：低配机器（i3 / 4GB）性能。
-
-24 小时长时运行已完成：1440 条采样、20 房间全程 `LIVE`、内存 34.33–59.95MB（平均 36.29MB，无增长）、线程数最大 7。
-采样末期 `%TEMP%` 被外部清理工具删除运行中的录制目录，暴露“磁盘检查每秒刷警告”的缺陷，已修复为
-“回退到上级目录读取卷空间 + 同一路径只告警一次”，并补 2 项回归测试。
-
-已验证的受限近似（非低配真机）：把基准进程 CPU 亲和性限制到 2 个逻辑处理器后，初始化 0.067s、20 房间启动 2.02s、峰值工作集 59.62MB、20/20 LIVE、关闭 0.014s；
-该结果与全核基本一致，但仍需在真实 i3 / 4GB 机器上按 `docs\PROJECT_STATUS.md` 第 8 节步骤验收。
-
-2026-11-17 交付前重建（v0.1.0）：在干净临时目录复制整套程序并从其他工作目录启动，
-数据正确创建在 EXE 同级 `data\`，退出码 0；GUI 冒烟峰值 96.81MB、增长 3.93MB、CPU 平均 0.01%，
-判定通过。窗口标题与启动日志都会显示版本号，便于核对运行的是哪一版。
+历史版本（v0.4.x）的构建与验证记录保留在对应标签与 Release 说明中。
 
 ## 版本变更记录
+
+### 1.0.0（2026-11-29，正式发布）
+
+- 媒体资产：Schema v4 增加时长/分辨率/编码/缩略图/元数据状态/收藏/备注字段；
+  后台媒体探测、缩略图生成与失败重试；录制库详情面板。
+- 资产组织：标签、收藏、备注、主播档案，以及按标签/收藏/时长过滤与六种排序。
+- 自动化规则：定时监控/录制、磁盘空间预警、按房间自动归档、录制完成后自动标签/收藏，
+  含执行历史与异常恢复。
+- 统计与诊断：每日/每月/主播/失败原因/容量统计、进程资源采样、报告导出、更新清单检查。
+- 归档与录制库：自动归档状态机、SHA-256 校验、原子改名、只读一致性检查与回收站安全删除。
+- 修复（FU-002）：数据库损坏时隔离现场并从有效备份恢复。
+- 数据库 Schema v3→v4 自动迁移（迁移前自动备份，失败回滚）。
+- 完整变更与验证状态见 [CHANGELOG.md](CHANGELOG.md) 与
+  [v1.0.0 发布说明](docs/releases/v1.0.0/V1.0.0-RELEASE-NOTES.md)。
 
 ### 0.4.0（2026-11-21，GUI 现代化正式版）
 
