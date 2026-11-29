@@ -1,28 +1,29 @@
 # 项目开发状态记录
 
-更新时间：2026-11-28（v0.4.2 最终候选验证）
+更新时间：2026-11-29（v1.0.0 正式发布）
 项目：DouyinLiveRecorder-Desktop（Windows 抖音直播监控与录制）
 维护方式：每个有意义的开发阶段结束时更新；以实际代码和测试结果为准。
 
-## 0. 当前状态（2026-11-28）
+## 0. 当前状态（2026-11-29 v1.0.0 正式发布）
 
 | 项 | 当前状态 | 证据 |
 | --- | --- | --- |
-| 源码版本 | **0.4.2（候选）**；正式发布版仍为 **v0.4.1** | `pyproject.toml`、`src/dlrecorder/__init__.py`、EXE 版本资源 `0.4.2.0` |
-| 整改分支 | `fix/v0.4.2-remediation-4`（已推送 `origin`，未合并）：代码与构建源 `688147b`（相对 v0.4.1 共 14 个提交），其后 `606ac26` 起为文档/验收记录提交 | `git log v0.4.1..HEAD` |
-| 标签 | `v0.1.0`～`v0.4.1` 共 7 个；**无 v0.4.2 标签** | `git tag` |
-| 数据库 | SQLite Schema V2，本轮未变更 | `infrastructure/db.py` |
-| 全量回归 | **415 passed / 0 failed / 0 skipped**（2026-11-28，代码 HEAD `688147b`） | 本地 `pytest -q`；`_audit/r4_delivery/` |
-| 远端 CI | GitHub Actions `pytest (Windows, Python 3.12)`：**success**（run 46104506413 @ `688147b`；run 46106958791 @ `606ac26`） | GitHub Actions |
-| 候选包 | `dist/DouyinLiveRecorder-v0.4.2-candidate-r4.zip`，109,139,779 字节，SHA-256 `38EF9A0A23EACA3C4BFA0DF883B169CCC74D366B5FDDCC23AA2ECF0A8112B9FB` | `_audit/r4_delivery/evidence/package_sha256.txt` |
-| 打包闭环 | 11 步本地合成流全部通过（添加/监控/录制/强杀续录/停止/退出/重启） | `_audit/r4_delivery/evidence/e2e_run.log` |
-| 稳定性 | 30 分钟打包程序观察：30 次采样、0 停滞、0 错误、退出码 0、无残留 FFmpeg；文件 50,294,136 B 与 DB 一致 | `_audit/r4_delivery/evidence/soak_run.log`、`soak_db.json` |
-| 真实抖音 | 匿名只读解析通过（两个公开房间 `status=4` 未开播、无效 ID 不误判）；**直播录制 BLOCKED** | `_audit/r4_delivery/evidence/real_parse_probe*.log` |
-| 尚未验证 | 真实抖音直播录制、24 小时 soak、低配 i3/4GB、Windows 10、打包内诊断导出/托盘交互 | 见最终验收报告 §未完成项 |
-| 发布结论 | **CONDITIONAL PASS**：代码、回归、打包闭环与远端 CI 通过；真实直播与 24h 长稳未闭环，暂不建议公开发布 | `_audit/r4_delivery/V0.4.2-FINAL-DELIVERY-REPORT.md` |
+| 源码版本 | **1.0.0（正式发布）** | `pyproject.toml`、`src/dlrecorder/__init__.py`、EXE 版本资源 `1.0.0.0` |
+| 发布分支 | `maintenance/v1.0.x`（发布后合并到 `master`） | `git log` |
+| 标签 | `v0.1.0`～`v0.4.1`、`v1.0.0` | `git tag` |
+| 数据库 | SQLite **Schema V4**（V3→V4 自动迁移，迁移前自动备份） | `infrastructure/db.py` |
+| 全量回归 | **577 passed / 0 failed / 0 skipped**（2026-11-29，461.26s） | `_audit/maintenance_v100/acceptance/pytest_v100_release.log` |
+| 远端 CI | 代码基线 `6cce94d` run `46246885313` **success**；发布提交由 Actions 复核 | GitHub Actions |
+| 正式包 | `dist/DouyinLiveRecorder-v1.0.0-win64.zip`，**110,047,188 字节**，SHA-256 `1CC5AC857DC0EE62E3A4857B439C4BD19AC9B17512FA0B7439652BE42DB576CF` | `docs/releases/v1.0.0/SHA256SUMS.txt` |
+| 打包安装/卸载 | 29/29 PASS（安装、启动、重启、卸载、重装） | `_audit/maintenance_v100/acceptance/release_package_smoke.json` |
+| 真实抖音直播 | **PASS**：62.85 分钟，3,088,316,796 字节，SHA-256 `7F1D1C80…50A2` | `V1.0.0-R4-REAL-LIVE-TEST-REPORT.md` |
+| 24 小时长稳 | **INTERRUPTED**（42m37s，未达 24h） | `V1.0.0-R4-SOAK-REPORT.md` |
+| 第三方许可 | **PASS（附残余风险）**；FFmpeg 为 LGPL 共享构建 | `V1.0.0-LICENSE-AUDIT.md` |
+| 未验证 | 24h 长稳、Windows 10、低配 i3/4GB、多显示器/高 DPI、代码签名、跨物理磁盘归档、真实更新清单 | `docs/releases/v1.0.0/V1.0.0-RELEASE-NOTES.md` |
+| 发布结论 | **PASS**：回归、打包闭环、许可证与真实直播证据齐备；未验证项已在发布说明中如实披露 | 见 v1.0.0 发布说明 |
 
 > 说明：`CHANGELOG.md` 提供完整版本沿革；下方 §0A～§10 为 **0.3.1 时期（2026-11-18）的历史快照**，
-> 保留用于追溯，不代表当前版本状态。历史测试数字、打包路径与功能结论请勿直接引用为 v0.4.2 结论。
+> 保留用于追溯，不代表当前版本状态。
 
 ## 0A. 历史版本记录（截至 0.3.1，2026-11-18）
 

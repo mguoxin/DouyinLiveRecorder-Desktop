@@ -4,7 +4,26 @@
 
 > 约定：`候选` 表示代码与构建已存在但尚未创建标签或正式发布；候选版本的“已验证/未验证”状态以对应验收报告为准。
 
-## [1.0.0] - 候选（2026-11-28）
+## [1.0.0] - 正式发布（2026-11-29）
+
+### 正式发布（2026-11-29）
+
+- 发布形态：Windows x64 onedir 便携版（解压即用，不写注册表，**无独立安装器**；
+  “卸载”即删除程序目录，删除前须备份 `data\`）。
+- 正式包：`DouyinLiveRecorder-v1.0.0-win64.zip`，**110,047,188 字节**，
+  SHA-256 `1CC5AC857DC0EE62E3A4857B439C4BD19AC9B17512FA0B7439652BE42DB576CF`。
+- 构建：`maintenance/v1.0.x` 发布提交，PyInstaller 6.22.3 onedir；包内附
+  `README.md`、`THIRD_PARTY_NOTICES.txt`、`SOURCE-MANIFEST.csv`、
+  `FFMPEG-SOURCE-OFFER.txt` 与完整 `LICENSES\`（含 94 份 FFmpeg 组件许可原文）。
+- 回归：**577 passed / 0 failed / 0 skipped**（461.26s）；打包程序
+  安装/启动/重启/卸载/重装烟测 **29/29 PASS**。
+- 许可证：FFmpeg 为 LGPL-3.0-or-later 共享构建（非 GPL）；Qt/PySide6 为 LGPLv3 动态链接；
+  19/19 对应源码归档字节数与 SHA-256 校验通过。详见
+  `docs/releases/v1.0.0/V1.0.0-LICENSE-AUDIT.md`。
+- 真实直播：授权单房间 62.85 分钟，3,088,316,796 字节，
+  文件/FFmpeg 解析/数据库/媒体库一致性 PASS；**不等同于 24 小时长稳**。
+- 未验证：24h 长稳（INTERRUPTED，42m37s）、Windows 10、低配 i3/4GB、
+  多显示器/高 DPI、代码签名、跨物理磁盘归档、真实更新清单。详见发布说明。
 
 ### 新增
 

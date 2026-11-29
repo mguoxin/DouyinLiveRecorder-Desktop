@@ -63,9 +63,10 @@
 | 项目 | 内容 |
 | --- | --- |
 | 优先级 | P2 |
-| 状态 | 待执行（建议法务复核） |
-| 影响 | 发布包内置 FFmpeg 9.0.2（GPL v3 构建）与 PySide6/Qt 6（LGPLv3）；大规模对外分发需确认许可义务 |
-| 当前措施 | 包内附 `THIRD_PARTY_NOTICES.txt`、`licenses\FFmpeg-LICENSE.txt` 与 FFmpeg 构建说明；Qt 以动态链接方式分发 |
+| 状态 | 工程审查已完成（2026-11-29）；建议法务复核（残余风险已披露） |
+| 影响 | 发布包内置 FFmpeg n9.0.2-61-gd59078794d（**LGPL-3.0-or-later 共享构建，非 GPL**）与 PySide6/Qt 6（LGPLv3）；对外分发需履行对应义务 |
+| 当前措施 | 包内附 `THIRD_PARTY_NOTICES.txt`、`ffmpeg\LICENSE`、`LICENSES\`（含 94 份组件许可原文）、`SOURCE-MANIFEST.csv` 与 `FFMPEG-SOURCE-OFFER.txt`；19/19 对应源码归档校验通过；Qt 动态链接、DLL 可替换 |
+| 审查结果 | 见 `docs/releases/v1.0.0/V1.0.0-LICENSE-AUDIT.md`；残余风险：FFmpeg DLL 内静态链接组件的对象文件级重链接未提供，不承诺位级可重现构建 |
 | 建议动作 | 由所有者/法务确认分发方式；必要时补充源码获取方式、书面要约与 LGPL 替换说明 |
 | 验收标准 | 分发材料包含完整许可与来源说明；合规复核结论归档；后续升级依赖时重复复核 |
 

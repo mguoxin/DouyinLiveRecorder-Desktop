@@ -14,7 +14,7 @@ FFmpeg 录制与自动续录；内置 FFmpeg，解压即用。
 
 - 正式包：`DouyinLiveRecorder-v1.0.0-win64.zip`（onedir 便携版）。
   文件大小与 SHA-256 见该 Release 附件 `SHA256SUMS.txt`
-  （仓库内 `release\v1.0.0-SHA256SUMS.txt` 同值）。
+  （仓库内 `docs/releases/v1.0.0/SHA256SUMS.txt` 同值）。
 - 同一 Release 附带内置 FFmpeg 所静态链接的 LGPL 组件对应源码归档（19 份）、
   源码清单与校验和；许可全文与获取方式见包内 `THIRD_PARTY_NOTICES.txt`、
   `LICENSES\`、`SOURCE-MANIFEST.csv` 与 `FFMPEG-SOURCE-OFFER.txt`。
