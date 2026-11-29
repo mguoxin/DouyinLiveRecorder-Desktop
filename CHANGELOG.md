@@ -29,7 +29,7 @@
   原候选 `DouyinLiveRecorder-v1.1.0-candidate.zip` 保留不覆盖。
 - 打包端到端：录制/强杀续录/媒体库一致性检查/备份/迁移包导出/恢复/两次退出码 0 全部通过。
 - Schema 兼容：v0.5.0（Schema 3）数据备份经 v1.1.0 恢复并迁移到 Schema 4，主播保留。
-- 远端 CI：BLOCKED（`startup_failure`，workflow 未创建 job；详见 `docs/releases/v1.1.0/V1.1.0-FINAL-RELEASE-AUDIT.md`）。
+- 远端 CI：run `46228557112`（`4d7367d`）Windows pytest **success**；此前 4 次 `startup_failure` 为平台暂时性故障，未进入测试步骤。
 - 未验证项与风险见 `docs/releases/v1.1.0/V1.1.0-FINAL-RELEASE-AUDIT.md`。
 
 ## [1.0.0] - 候选（2026-11-28）

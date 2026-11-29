@@ -17,7 +17,8 @@
 | 打包闭环 | 录制/强杀续录/媒体库一致性检查/备份/迁移包/恢复/两次退出码 0 全部通过 | `build/e2e_v110_full_r2.log` |
 | 升级 | v1.0.0 r3 与 v0.5.0（Schema 3）数据均可被 v1.1.0 打开/恢复；Schema 4、`integrity_check=ok`、主播保留 | `build/upgrade_v110.log`、`build/schema_restore_v110_r2.log` |
 | 本轮修复/新增 | FU-002 损坏库恢复；恢复失败路径加固（WAL 留痕/占用检测/临时文件）；空/损坏媒体分类；数据目录可见与迁移包导出 | `CHANGELOG.md` |
-| 尚未验证 | 真实抖音直播录制、跨盘归档、Windows 10、代码签名、v1.1.0 24h 长稳、远端 CI（startup_failure） | 见最终审计报告 §14 |
+| 远端 CI | run `46228557112`（`4d7367d`）Windows pytest **success** | GitHub Actions |
+| 尚未验证 | 真实抖音直播录制、跨盘归档、Windows 10、代码签名、v1.1.0 24h 长稳 | 见最终审计报告 §14 |
 | 发布结论 | **CONDITIONAL PASS，候选构建完成，未发布**；正式发布需用户审批 | `V1.1.0-FINAL-RELEASE-AUDIT.md` |
 
 > 说明：`CHANGELOG.md` 提供完整版本沿革；下方 §0A～§10 为 **0.3.1 时期（2026-11-18）的历史快照**，
