@@ -12,13 +12,13 @@
 | 开发分支 | `feat/v1.1.0`（基于 `feat/v1.0.0` @ `b1cbe2b`；未合并、未打标签） | `git log feat/v1.0.0..feat/v1.1.0` |
 | v1.0.0 历史 | 候选 r1/r2/r3、审计报告、`_audit` 证据与备份快照保持不变；24h 观察仍为 INTERRUPTED / NOT TESTED | `docs/releases/v1.0.0/` |
 | 数据库 | SQLite Schema V4，v1.1.0 未变更 | `infrastructure/db.py` |
-| 全量回归 | **571 passed / 0 failed / 0 skipped**（2026-11-29，491.38s） | 本地 `pytest -q`；`build/pytest_v110_final.log` |
-| 候选包 | `dist/DouyinLiveRecorder-v1.1.0-candidate.zip`，109,709,392 字节，SHA-256 `B78FAF30284D6FC780F8A4234872ABB6EF2D24C9D2C921BA01DDD18C8361EDDE` | `docs/releases/v1.1.0/V1.1.0-DELIVERY-REPORT.md` |
-| 打包闭环 | 本地合成流 11 步通过（添加/监控/录制/强杀续录/停止/退出/重启，两次退出码 0） | `build/e2e_v110.log` |
-| 升级 | v1.0.0 r3 创建数据 → v1.1.0 打开：Schema 4、`integrity_check=ok`、主播保留、退出码 0 | `build/upgrade_v110.log` |
-| 本轮修复/新增 | FU-002 损坏库恢复；空/损坏媒体文件检查；数据目录可见与迁移包导出 | `CHANGELOG.md` |
-| 尚未验证 | 真实抖音直播录制、跨盘归档、Windows 10、代码签名、v1.1.0 24h 长稳 | 见交付报告 §7 |
-| 发布结论 | **候选构建完成，未发布**；正式发布需用户审批 | `V1.1.0-DELIVERY-REPORT.md` |
+| 全量回归 | **592 passed / 0 failed / 0 skipped**（2026-11-29 发布前审计，490.89s） | 本地 `pytest -q`；`build/pytest_v110_audit.log` |
+| 候选包 | `dist/DouyinLiveRecorder-v1.1.0-candidate-r2.zip`，109,711,702 字节，SHA-256 `36328434991750D252E760E3F9B2D65BAFE337B9911C6ECDAB2307437761285F`（原 r1 保留） | `docs/releases/v1.1.0/V1.1.0-FINAL-RELEASE-AUDIT.md` |
+| 打包闭环 | 录制/强杀续录/媒体库一致性检查/备份/迁移包/恢复/两次退出码 0 全部通过 | `build/e2e_v110_full_r2.log` |
+| 升级 | v1.0.0 r3 与 v0.5.0（Schema 3）数据均可被 v1.1.0 打开/恢复；Schema 4、`integrity_check=ok`、主播保留 | `build/upgrade_v110.log`、`build/schema_restore_v110_r2.log` |
+| 本轮修复/新增 | FU-002 损坏库恢复；恢复失败路径加固（WAL 留痕/占用检测/临时文件）；空/损坏媒体分类；数据目录可见与迁移包导出 | `CHANGELOG.md` |
+| 尚未验证 | 真实抖音直播录制、跨盘归档、Windows 10、代码签名、v1.1.0 24h 长稳、远端 CI（startup_failure） | 见最终审计报告 §14 |
+| 发布结论 | **CONDITIONAL PASS，候选构建完成，未发布**；正式发布需用户审批 | `V1.1.0-FINAL-RELEASE-AUDIT.md` |
 
 > 说明：`CHANGELOG.md` 提供完整版本沿革；下方 §0A～§10 为 **0.3.1 时期（2026-11-18）的历史快照**，
 > 保留用于追溯，不代表当前版本状态。历史测试数字、打包路径与功能结论请勿直接引用为 v1.1.0 结论。

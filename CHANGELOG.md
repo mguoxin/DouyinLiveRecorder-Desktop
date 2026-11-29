@@ -14,6 +14,8 @@
 ### 修复
 
 - FU-002：当前数据库损坏但用户持有有效备份时，恢复会因安全副本校验失败而中止。现在把损坏库及其 WAL/SHM 重命名为 `app.db.corrupt-<时间戳>` 保留现场，再用备份完成恢复；正常恢复与安全副本行为不变。
+- 发布前审计加固（r2）：打开损坏库前先复制 `-wal/-shm` 快照，避免被 SQLite 删除而丢失现场；数据库被其他进程占用时 5 秒内失败并保留原库，不再无限等待或误隔离；清理遗留的 `app.db.restore.tmp`；恢复成功后的附属文件清理失败不再误报为恢复失败。
+- 媒体完整性检查细分为 `unreadable`、`incomplete_media`、`unknown_media`，并修正中断录制的尾部误判。
 
 ### 变更
 
@@ -22,11 +24,13 @@
 
 ### 验证状态
 
-- 全量回归：**571 passed / 0 failed / 0 skipped**（2026-11-29，Windows 11，Python 3.12.16，491.38s）。
-- 候选包：`DouyinLiveRecorder-v1.1.0-candidate.zip`（109,709,392 字节，SHA-256 `B78FAF30284D6FC780F8A4234872ABB6EF2D24C9D2C921BA01DDD18C8361EDDE`）。
-- 打包端到端：11 步合成流闭环通过（强杀续录 2 段、两次退出码 0）；v1.0.0 → v1.1.0 同 Schema 升级后数据保留、`integrity_check=ok`。
-- 远端 CI：BLOCKED（`startup_failure`，workflow 未创建 job；详见 `docs/releases/v1.1.0/V1.1.0-DELIVERY-REPORT.md`）。
-- 未验证项与风险见 `docs/releases/v1.1.0/V1.1.0-DELIVERY-REPORT.md`。
+- 全量回归：**592 passed / 0 failed / 0 skipped**（2026-11-29 发布前审计，491s）。
+- 候选包（发布前审计 r2）：`DouyinLiveRecorder-v1.1.0-candidate-r2.zip`（109,711,702 字节，SHA-256 `36328434991750D252E760E3F9B2D65BAFE337B9911C6ECDAB2307437761285F`）；
+  原候选 `DouyinLiveRecorder-v1.1.0-candidate.zip` 保留不覆盖。
+- 打包端到端：录制/强杀续录/媒体库一致性检查/备份/迁移包导出/恢复/两次退出码 0 全部通过。
+- Schema 兼容：v0.5.0（Schema 3）数据备份经 v1.1.0 恢复并迁移到 Schema 4，主播保留。
+- 远端 CI：BLOCKED（`startup_failure`，workflow 未创建 job；详见 `docs/releases/v1.1.0/V1.1.0-FINAL-RELEASE-AUDIT.md`）。
+- 未验证项与风险见 `docs/releases/v1.1.0/V1.1.0-FINAL-RELEASE-AUDIT.md`。
 
 ## [1.0.0] - 候选（2026-11-28）
 
