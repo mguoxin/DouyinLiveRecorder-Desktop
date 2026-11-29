@@ -161,6 +161,85 @@ def test_scan_consistency_detects_empty_and_corrupt_media(library):
     assert (corrupt_id, "invalid_media") in found
 
 
+def test_scan_consistency_accepts_valid_container_headers(library):
+    flv = b"FLV\x01\x05\x00\x00\x00\x09" + b"\x00" * 400
+    mp4 = b"\x00\x00\x00\x18ftypisom" + b"\x00" * 400
+    mkv = b"\x1aE\xdf\xa3" + b"\x00" * 400
+    aac = b"\xff\xf1" + b"\x00" * 400
+    for index, (name, content) in enumerate(
+        (
+            ("ok.flv", flv),
+            ("ok.mp4", mp4),
+            ("ok.mkv", mkv),
+            ("ok.aac", aac),
+        )
+    ):
+        library.add_recording(
+            f"主播{index}", f"rid-v{index}", content=content, filename=name
+        )
+    report = library.service.scan_consistency()
+    assert report.issues == ()
+
+
+def test_scan_consistency_flags_extension_mismatch_and_unknown_suffix(library):
+    mismatch, _ = library.add_recording(
+        "主播一", "rid-1", content=b"FLV\x01\x05\x00\x00\x00\x09" + b"\x00" * 300,
+        filename="actually-flv.ts",
+    )
+    unknown, _ = library.add_recording(
+        "主播二", "rid-2", content=b"some text", filename="notes.txt"
+    )
+    report = library.service.scan_consistency()
+    found = {(issue.recording_id, issue.kind) for issue in report.issues}
+    assert (mismatch, "invalid_media") in found
+    assert (unknown, "unknown_media") in found
+
+
+def test_scan_consistency_skips_active_recording_and_marks_incomplete(library):
+    active, _ = library.add_recording(
+        "主播一", "rid-1", content=b"", status="recording", filename="live.ts"
+    )
+    short, _ = library.add_recording(
+        "主播二", "rid-2", content=b"abc", status="interrupted",
+        filename="short.ts",
+    )
+    report = library.service.scan_consistency()
+    found = {(issue.recording_id, issue.kind) for issue in report.issues}
+    assert active not in {recording_id for recording_id, _ in found}
+    assert (short, "incomplete_media") in found
+
+
+def test_scan_consistency_detects_truncated_ts(library):
+    truncated, _ = library.add_recording(
+        "主播一",
+        "rid-1",
+        content=b"\x47" + b"\x00" * 187 + b"\x47",
+        filename="truncated.ts",
+    )
+    report = library.service.scan_consistency()
+    kinds = {(issue.recording_id, issue.kind) for issue in report.issues}
+    assert (truncated, "invalid_media") in kinds
+
+
+def test_scan_consistency_reports_unreadable_and_is_read_only(library, monkeypatch):
+    recording_id, path = library.add_recording("主播一", "rid-1")
+    original = path.read_bytes()
+    real_open = Path.open
+
+    def deny_open(self, *args, **kwargs):
+        if self == path:
+            raise PermissionError("模拟无读取权限")
+        return real_open(self, *args, **kwargs)
+
+    monkeypatch.setattr(Path, "open", deny_open)
+    report = library.service.scan_consistency()
+    monkeypatch.undo()
+
+    issue = next(i for i in report.issues if i.recording_id == recording_id)
+    assert issue.kind == "unreadable"
+    assert path.read_bytes() == original
+
+
 def test_delete_moves_files_to_recycler_and_marks_deleted(library):
     recording_id, path = library.add_recording("主播一", "rid-1")
     expected_size = path.stat().st_size

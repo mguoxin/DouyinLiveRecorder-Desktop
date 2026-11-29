@@ -21,40 +21,86 @@ _MEDIA_SUFFIXES = {".ts", ".mp4", ".flv", ".mkv", ".m4a", ".aac"}
 _MAX_ORPHAN_REPORT = 500
 _SNIFF_BYTES = 1024
 _MP4_BOXES = {b"ftyp", b"moov", b"mdat", b"free", b"skip", b"wide"}
+# 各容器最小有效长度；更短的文件通常表示录制尚未写入完整头部。
+_MIN_MEDIA_BYTES = {
+    ".ts": 188,
+    ".flv": 9,
+    ".mp4": 8,
+    ".m4a": 8,
+    ".mkv": 4,
+    ".aac": 7,
+}
 
 
-def _sniff_media_problem(path: Path, suffix: str) -> Optional[str]:
-    """只读检查文件头，识别空文件或明显损坏的媒体文件。
+def _detect_container(head: bytes) -> str:
+    if not head:
+        return "空文件"
+    if head.startswith(b"FLV"):
+        return "FLV"
+    if head.startswith(b"\x1aE\xdf\xa3"):
+        return "MKV"
+    if len(head) >= 8 and head[4:8] in _MP4_BOXES:
+        return "MP4/M4A"
+    if head[0] == 0x47:
+        return "MPEG-TS"
+    if head[0] == 0xFF and (head[1] & 0xF0) == 0xF0:
+        return "AAC"
+    return "未知格式"
 
-    只做轻量格式嗅探，不调用 FFmpeg；返回问题描述，正常时返回 None。
+
+def _sniff_media_problem(
+    path: Path, suffix: str, size: int, *, strict_tail: bool = True
+) -> tuple[Optional[str], str]:
+    """只读检查文件头，返回 ``(问题类型, 说明)``；正常时问题类型为 None。
+
+    不调用 FFmpeg，不修改文件。``strict_tail=False`` 用于中断/失败的录制：
+    这类文件可能停在数据包中间，不能据此判定为损坏。
     """
     try:
         with path.open("rb") as handle:
             head = handle.read(_SNIFF_BYTES)
+    except PermissionError:
+        return "unreadable", "文件无读取权限"
     except OSError as exc:
-        return f"无法读取文件: {exc}"
+        return "unreadable", f"无法读取文件: {exc}"
     if not head:
-        return "文件为空（0 字节）"
+        return "empty_file", "文件为空（0 字节）"
     if suffix == ".ts":
         if head[0] != 0x47:
-            return "不是有效的 MPEG-TS 文件（缺少同步字节 0x47）"
+            actual = _detect_container(head)
+            return "invalid_media", f"扩展名为 .ts，但内容不是 MPEG-TS（识别为 {actual}）"
         for offset in (188, 376):
             if len(head) > offset and head[offset] != 0x47:
-                return "MPEG-TS 包同步异常，文件可能已损坏"
-        return None
+                return "invalid_media", "MPEG-TS 包同步异常，文件可能已损坏"
+        if size % 188 != 0 and strict_tail:
+            return "invalid_media", "文件长度不是 MPEG-TS 包长（188）的整数倍，可能被截断"
+        return None, ""
     if suffix == ".flv":
-        return None if head.startswith(b"FLV") else "不是有效的 FLV 文件"
+        if not head.startswith(b"FLV"):
+            return "invalid_media", (
+                f"扩展名为 .flv，但内容不是 FLV（识别为 {_detect_container(head)}）"
+            )
+        return None, ""
     if suffix in {".mp4", ".m4a"}:
         if len(head) < 8 or head[4:8] not in _MP4_BOXES:
-            return "不是有效的 MP4/M4A 文件"
-        return None
+            return "invalid_media", (
+                f"扩展名为 {suffix}，但内容不是有效 MP4/M4A"
+                f"（识别为 {_detect_container(head)}）"
+            )
+        return None, ""
     if suffix == ".mkv":
-        return None if head.startswith(b"\x1aE\xdf\xa3") else "不是有效的 MKV 文件"
+        if not head.startswith(b"\x1aE\xdf\xa3"):
+            return "invalid_media", (
+                f"扩展名为 .mkv，但内容不是 Matroska（识别为 {_detect_container(head)}）"
+            )
+        return None, ""
     if suffix == ".aac":
         if not (head[0] == 0xFF and (head[1] & 0xF0) == 0xF0):
-            return "不是有效的 AAC 文件（缺少 ADTS 同步字）"
-        return None
-    return None
+            return "invalid_media", (
+                f"扩展名为 .aac，但内容缺少 ADTS 同步字（识别为 {_detect_container(head)}）"
+            )
+        return None, ""
+    return "unknown_media", f"不支持的扩展名 {suffix or '(无)'}，无法判断"
 
 
 @dataclass(frozen=True)
@@ -227,6 +273,7 @@ class RecordingLibraryService:
                         )
                     else:
                         actual_size = path.stat().st_size
+                        status = str(row.get("status") or "")
                         if (
                             row.get("file_size") is not None
                             and actual_size != int(row["file_size"])
@@ -241,15 +288,32 @@ class RecordingLibraryService:
                                 )
                             )
                         suffix = path.suffix.lower()
-                        if suffix in _MEDIA_SUFFIXES:
-                            problem = _sniff_media_problem(path, suffix)
-                            if problem:
+                        minimum = _MIN_MEDIA_BYTES.get(suffix)
+                        if (
+                            minimum is not None
+                            and actual_size < minimum
+                            and status in {"interrupted", "failed"}
+                        ):
+                            issues.append(
+                                ConsistencyIssue(
+                                    "incomplete_media",
+                                    int(row["id"]),
+                                    str(path),
+                                    f"录制未正常完成，文件仅 {actual_size} 字节，"
+                                    f"小于最小媒体长度 {minimum} 字节",
+                                )
+                            )
+                        else:
+                            kind, detail = _sniff_media_problem(
+                                path,
+                                suffix,
+                                actual_size,
+                                strict_tail=status == "completed",
+                            )
+                            if kind:
                                 issues.append(
                                     ConsistencyIssue(
-                                        "invalid_media",
-                                        int(row["id"]),
-                                        str(path),
-                                        problem,
+                                        kind, int(row["id"]), str(path), detail
                                     )
                                 )
             archive_path = row.get("archive_path")

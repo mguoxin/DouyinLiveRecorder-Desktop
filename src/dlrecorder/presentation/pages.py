@@ -644,7 +644,9 @@ class SettingsPage(QWidget):
         data_layout.addWidget(data_title)
         data_text = QLabel(
             "备份数据库；恢复会在下次启动时生效，录制文件不会被删除。"
-            "诊断报告仅在您主动导出时生成，只保存在本机，不会自动上传。"
+            "诊断报告仅在您主动导出时生成，只保存在本机，不会自动上传。\n"
+            "便携版的数据保存在程序目录下的 data 文件夹；"
+            "删除或移动程序目录前，请先“备份数据”或“导出迁移包”。"
         )
         data_text.setObjectName("Secondary")
         data_text.setWordWrap(True)

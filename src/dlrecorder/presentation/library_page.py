@@ -81,9 +81,12 @@ _METADATA_LABELS = {
 }
 _ISSUE_LABELS = {
     "missing": "数据库有记录但文件缺失",
+    "unreadable": "文件无读取权限",
     "size_mismatch": "文件大小与记录不一致",
     "empty_file": "录制文件为空",
+    "incomplete_media": "录制文件尚未完成",
     "invalid_media": "录制文件格式损坏",
+    "unknown_media": "无法判断文件格式",
     "archive_missing": "归档文件缺失",
     "orphan_file": "磁盘文件无数据库记录",
 }
