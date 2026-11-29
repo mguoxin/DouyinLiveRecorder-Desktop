@@ -22,7 +22,11 @@
 
 ### 验证状态
 
-- 见 `docs/releases/v1.1.0/V1.1.0-DELIVERY-REPORT.md`。
+- 全量回归：**571 passed / 0 failed / 0 skipped**（2026-11-29，Windows 11，Python 3.12.16，491.38s）。
+- 候选包：`DouyinLiveRecorder-v1.1.0-candidate.zip`（109,709,392 字节，SHA-256 `B78FAF30284D6FC780F8A4234872ABB6EF2D24C9D2C921BA01DDD18C8361EDDE`）。
+- 打包端到端：11 步合成流闭环通过（强杀续录 2 段、两次退出码 0）；v1.0.0 → v1.1.0 同 Schema 升级后数据保留、`integrity_check=ok`。
+- 远端 CI：BLOCKED（`startup_failure`，workflow 未创建 job；详见 `docs/releases/v1.1.0/V1.1.0-DELIVERY-REPORT.md`）。
+- 未验证项与风险见 `docs/releases/v1.1.0/V1.1.0-DELIVERY-REPORT.md`。
 
 ## [1.0.0] - 候选（2026-11-28）
 
