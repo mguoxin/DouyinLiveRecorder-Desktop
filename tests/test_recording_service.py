@@ -1,6 +1,7 @@
 """录制服务测试（本地桩进程，不读取真实直播流）。"""
 from __future__ import annotations
 
+import sqlite3
 import sys
 import threading
 import time
@@ -176,6 +177,47 @@ def test_stop_publishes_inactive_only_after_history_commit(
 
     _wait_for(qt_app, lambda: bool(finished))
     assert service.is_recording(env.room_id) is False
+    row = env.db.get_recording(finished[0]["recording_id"])
+    assert row["status"] == "completed"
+    assert row["ended_at"] is not None
+
+
+def test_history_commit_failure_keeps_active_until_retry_succeeds(
+    env, qt_app, monkeypatch
+):
+    service = env.service()
+    started: list[dict] = []
+    finished: list[dict] = []
+    errors: list[str] = []
+    service.recording_started.connect(lambda rid, snap: started.append(snap))
+    service.recording_finished.connect(lambda rid, snap: finished.append(snap))
+    service.recording_error.connect(lambda rid, msg: errors.append(msg))
+
+    original_finish = env.db.finish_recording
+    failures = {"remaining": 1}
+
+    def fail_once(*args, **kwargs):
+        if failures["remaining"] > 0:
+            failures["remaining"] -= 1
+            raise sqlite3.OperationalError("injected transient write failure")
+        return original_finish(*args, **kwargs)
+
+    monkeypatch.setattr(env.db, "finish_recording", fail_once)
+    service.start_recording(env.room_id, "https://example.invalid/live.flv")
+    _wait_for(qt_app, lambda: bool(started))
+    service.stop_recording(env.room_id)
+
+    _wait_for(qt_app, lambda: any("后台重试" in message for message in errors))
+    assert service.is_recording(env.room_id) is True
+    assert finished == []
+    assert env.db.list_recordings(status="recording")[0]["id"] == started[0][
+        "recording_id"
+    ]
+
+    # 重试间隔为 2 秒；数据库恢复后应自动提交并只发布一次完成事件。
+    _wait_for(qt_app, lambda: bool(finished), timeout=10)
+    assert service.is_recording(env.room_id) is False
+    assert len(finished) == 1
     row = env.db.get_recording(finished[0]["recording_id"])
     assert row["status"] == "completed"
     assert row["ended_at"] is not None

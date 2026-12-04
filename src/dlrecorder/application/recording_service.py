@@ -162,6 +162,14 @@ class _ActiveRecording:
     resolve_future: Optional[Future] = None
     resolve_kind: str = ""
     resolve_exit_code: Optional[int] = None
+    # 进程已停止但历史终态暂未写入：保留 active 并周期重试，不能提前发布完成。
+    finalize_pending: bool = False
+    finalize_exit_code: Optional[int] = None
+    finalize_requested: bool = False
+    finalize_error: str = ""
+    finalize_status: str = ""
+    finalize_size: int = 0
+    next_finalize_retry_at: float = 0.0
 
 
 def _safe_component(text: str, limit: int = 40) -> str:
@@ -697,6 +705,9 @@ class RecordingService(QObject):
                     "关闭已请求，停止后续续录处理 remaining=%s", len(actives)
                 )
                 break
+            if active.finalize_pending:
+                self._retry_pending_finalize(active, now)
+                continue
             if active.resolve_future is not None:
                 self._poll_stream_resolve(active)
                 continue
@@ -1155,6 +1166,19 @@ class RecordingService(QObject):
             self._active.pop(active.room_id, None)
             return True
 
+    def _retry_pending_finalize(self, active: _ActiveRecording, now: float) -> None:
+        if now < active.next_finalize_retry_at:
+            return
+        self._complete_finalize(
+            active,
+            exit_code=active.finalize_exit_code,
+            requested=active.finalize_requested,
+            error=active.finalize_error,
+            status_value=active.finalize_status,
+            size=active.finalize_size,
+            remove_active=True,
+        )
+
     def _close_segment(
         self,
         active: _ActiveRecording,
@@ -1209,31 +1233,69 @@ class RecordingService(QObject):
                 requested,
             )
 
+        self._complete_finalize(
+            active,
+            exit_code=exit_code,
+            requested=requested,
+            error=error,
+            status_value=status.value,
+            size=size,
+            will_retry=will_retry,
+            remove_active=remove_active,
+        )
+
+    def _complete_finalize(
+        self,
+        active: _ActiveRecording,
+        *,
+        exit_code: Optional[int],
+        requested: bool,
+        error: str,
+        status_value: str,
+        size: int,
+        will_retry: bool = False,
+        remove_active: bool,
+        emit_snapshot: bool = True,
+    ) -> None:
+        """提交历史终态；失败时保留 active，等待下一轮重试。"""
         try:
             updated = self._db.finish_recording(
-                active.recording_id, status.value, size
+                active.recording_id, status_value, size
             )
             if not updated:
                 logger.warning(
                     "录制记录已不是 recording，跳过更新 recording_id=%s",
                     active.recording_id,
                 )
-        except Exception as e:  # noqa: BLE001 - 数据库失败不得吞掉信号
+        except Exception as e:  # noqa: BLE001 - 保留会话并允许后续重试
             logger.exception("更新录制记录失败 recording_id=%s", active.recording_id)
-            self._emit_error(
-                active.room_id,
-                f"更新录制记录失败: {e}",
-                phase="db_failed",
-                category="database",
-                retryable=False,
-            )
+            if remove_active and not active.finalize_pending:
+                self._emit_error(
+                    active.room_id,
+                    f"更新录制记录失败，将在后台重试: {e}",
+                    phase="db_failed",
+                    category="database",
+                    retryable=True,
+                )
+            if remove_active:
+                active.finalize_pending = True
+                active.finalize_exit_code = exit_code
+                active.finalize_requested = requested
+                active.finalize_error = error
+                active.finalize_status = status_value
+                active.finalize_size = size
+                active.next_finalize_retry_at = time.monotonic() + 2.0
+            return
 
+        active.finalize_pending = False
         self._unregister_process(active.recording_id)
         if active.process is not None:
             active.process.close_streams()
         if remove_active:
             # 必须先提交终态并清理登记，再发布“不再活动”的状态。
             self._drop_active(active)
+        if not emit_snapshot:
+            return
         self.recording_finished.emit(
             active.room_id,
             {
@@ -1242,7 +1304,7 @@ class RecordingService(QObject):
                 "recording_id": active.recording_id,
                 "room_id": active.room_id,
                 "file_path": str(active.file_path),
-                "status": status.value,
+                "status": status_value,
                 "file_size": size,
                 "error": error,
                 "requested": requested,
@@ -1278,8 +1340,31 @@ class RecordingService(QObject):
         logger.info("开始停止全部录制 room_count=%s", len(actives))
         for active in actives:
             room_started = time.monotonic()
+            if active.finalize_pending:
+                # 进程已停止；关闭时再尝试一次终态写入。若数据库仍不可用，
+                # 不无限阻塞退出，遗留 recording 由下次启动恢复。
+                self._complete_finalize(
+                    active,
+                    exit_code=active.finalize_exit_code,
+                    requested=True,
+                    error=active.finalize_error,
+                    status_value=active.finalize_status,
+                    size=active.finalize_size,
+                    remove_active=True,
+                )
+                if active.finalize_pending:
+                    logger.error(
+                        "关闭时录制终态仍未写入，等待启动恢复 room_id=%s recording_id=%s",
+                        active.room_id,
+                        active.recording_id,
+                    )
+                    self._drop_active(active)
+                continue
             if active.process is None:
                 # 关闭时取消等待中的续录，不伪造新的录制分段。
+                if active.resolve_future is not None:
+                    active.resolve_future.cancel()
+                    active.resolve_future = None
                 self._drop_active(active)
                 logger.info(
                     "已取消等待续录 room_id=%s 耗时=%.2fs",
@@ -1294,6 +1379,14 @@ class RecordingService(QObject):
                 requested=True,
                 error=self._unconfirmed_exit_error(report),
             )
+            if active.finalize_pending:
+                logger.error(
+                    "关闭时录制历史暂不能提交，已停止进程；等待启动恢复 "
+                    "room_id=%s recording_id=%s",
+                    active.room_id,
+                    active.recording_id,
+                )
+                self._drop_active(active)
             logger.info(
                 "停止录制完成 room_id=%s graceful=%s terminated=%s killed=%s "
                 "exited=%s 耗时=%.2fs",
