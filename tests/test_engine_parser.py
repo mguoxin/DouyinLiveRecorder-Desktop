@@ -1,6 +1,9 @@
 """引擎解析器适配层测试（不访问网络）。"""
 from __future__ import annotations
 
+import asyncio
+
+import httpx
 import pytest
 
 from dlrecorder.douyin.engine.douyin import (
@@ -27,6 +30,36 @@ def _live_snapshot(**kwargs) -> RoomSnapshot:
         quality="UHD",
         **kwargs,
     )
+
+
+def test_douyin_http_clients_keep_tls_verification(monkeypatch):
+    """防止后续为绕过网络错误再次全局关闭证书校验。"""
+    created: list[httpx.AsyncClient] = []
+    real_client = httpx.AsyncClient
+
+    class RecordingClient(real_client):
+        def __init__(self, *args, **kwargs):
+            created.append(self)
+            assert kwargs.get("verify") is True
+            super().__init__(*args, **kwargs)
+
+    class StubTransport(httpx.AsyncBaseTransport):
+        async def handle_async_request(self, request):
+            return httpx.Response(200, text="{}", request=request)
+
+    def client_with_transport(*args, **kwargs):
+        kwargs["transport"] = StubTransport()
+        return RecordingClient(*args, **kwargs)
+
+    monkeypatch.setattr(
+        "dlrecorder.douyin.engine.douyin.httpx.AsyncClient",
+        client_with_transport,
+    )
+    from dlrecorder.douyin.engine import douyin as engine
+
+    asyncio.run(engine._get_text("https://example.invalid", {}, 1.0))
+    assert asyncio.run(engine._url_alive("https://example.invalid", 1.0)) is True
+    assert len(created) == 2
 
 
 def test_live_snapshot_maps_to_success_with_stream_url():

@@ -101,11 +101,10 @@ async def _get_text(
     timeout_s: float,
     proxy: Optional[ProxySettings] = None,
 ) -> str:
-    # 上游实测使用 verify=False（抖音部分 CDN/接口证书链在部分环境不完整）；
-    # 本请求仅读取公开直播数据，Cookie 由调用方按需提供。
+    # 默认执行系统 CA 证书与主机名校验；不得为兼容个别网络而全局禁用 TLS。
     async with httpx.AsyncClient(
         timeout=timeout_s,
-        verify=False,
+        verify=True,
         http2=True,
         follow_redirects=True,
         trust_env=proxy.trust_env if proxy is not None else True,
@@ -203,7 +202,7 @@ async def _url_alive(
     try:
         async with httpx.AsyncClient(
             timeout=timeout_s,
-            verify=False,
+            verify=True,
             trust_env=proxy.trust_env if proxy is not None else True,
         ) as client:
             response = await client.head(url, follow_redirects=True)
