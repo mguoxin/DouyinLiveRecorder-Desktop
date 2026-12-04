@@ -19,6 +19,7 @@ import re
 import threading
 import time
 import uuid
+from concurrent.futures import Future
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from pathlib import Path
@@ -51,6 +52,7 @@ DEFAULT_STOP_GRACE_S = 5.0
 DEFAULT_SHUTDOWN_TIMEOUT_S = 30.0
 DEFAULT_RECONNECT_MAX_ATTEMPTS = 5
 DEFAULT_RECONNECT_DELAYS_S: tuple[float, ...] = (2.0, 5.0, 10.0, 20.0, 30.0)
+DEFAULT_RESOLVE_WORKERS = 2
 
 _INVALID_FILENAME_CHARS = re.compile(r'[<>:"/\\|?*\x00-\x1f]')
 
@@ -75,6 +77,66 @@ class StreamRefresh:
     error: str = ""
 
 
+class _StreamResolvePool:
+    """固定数量的守护解析线程，结果通过 Future 交回录制管理线程。
+
+    不使用会在解释器退出时 join 全部 worker 的标准 ThreadPoolExecutor；
+    即使第三方解析调用意外失去响应，也不能阻止桌面程序退出。
+    """
+
+    def __init__(self, workers: int = DEFAULT_RESOLVE_WORKERS) -> None:
+        self._queue: queue.Queue = queue.Queue()
+        self._closing = threading.Event()
+        self._threads = [
+            threading.Thread(
+                target=self._run,
+                name=f"dlr-stream-resolve-{index + 1}",
+                daemon=True,
+            )
+            for index in range(max(1, workers))
+        ]
+        for thread in self._threads:
+            thread.start()
+
+    def submit(self, resolver: Callable[[str], StreamRefresh], web_rid: str) -> Future:
+        if self._closing.is_set():
+            raise RuntimeError("续录解析池已关闭")
+        future: Future = Future()
+        self._queue.put((future, resolver, web_rid))
+        return future
+
+    def _run(self) -> None:
+        while not self._closing.is_set():
+            try:
+                item = self._queue.get(timeout=0.2)
+            except queue.Empty:
+                continue
+            if item is None:
+                return
+            future, resolver, web_rid = item
+            if not future.set_running_or_notify_cancel():
+                continue
+            try:
+                result = resolver(web_rid)
+            except Exception as e:  # noqa: BLE001 - 由管理线程按失败尝试处理
+                future.set_exception(e)
+            else:
+                future.set_result(result)
+
+    def shutdown(self) -> None:
+        if self._closing.is_set():
+            return
+        self._closing.set()
+        while True:
+            try:
+                future, _resolver, _rid = self._queue.get_nowait()
+            except queue.Empty:
+                break
+            future.cancel()
+        for _thread in self._threads:
+            self._queue.put(None)
+
+
 @dataclass
 class _ActiveRecording:
     room_id: int
@@ -96,6 +158,10 @@ class _ActiveRecording:
     metrics: Optional[SegmentMetrics] = None
     session_bytes: int = 0
     session_segments: int = 0
+    # 每个会话最多一个在途续录解析；future 只能由管理线程读取和处理。
+    resolve_future: Optional[Future] = None
+    resolve_kind: str = ""
+    resolve_exit_code: Optional[int] = None
 
 
 def _safe_component(text: str, limit: int = 40) -> str:
@@ -136,6 +202,7 @@ class RecordingService(QObject):
         stall_timeout_s: float = DEFAULT_STALL_TIMEOUT_S,
         stop_grace_s: float = DEFAULT_STOP_GRACE_S,
         shutdown_timeout_s: float = DEFAULT_SHUTDOWN_TIMEOUT_S,
+        resolve_workers: int = DEFAULT_RESOLVE_WORKERS,
         recover_interrupted: bool = True,
         process_registry: Optional[ProcessRegistry] = None,
         cleanup_orphans_on_start: bool = True,
@@ -161,6 +228,7 @@ class RecordingService(QObject):
         self._stall_timeout_s = max(0.0, stall_timeout_s)
         self._stop_grace_s = max(0.0, stop_grace_s)
         self._shutdown_timeout_s = max(0.1, shutdown_timeout_s)
+        self._resolve_pool = _StreamResolvePool(resolve_workers)
         self._registry = process_registry
         # Job Object 让 FFmpeg 在应用被强制结束时随进程句柄关闭而终止；
         # 进程登记表是第二道防线，两者都不改变正常录制流程。
@@ -230,7 +298,7 @@ class RecordingService(QObject):
         if active is None or active.metrics is None:
             return None
         now = time.monotonic()
-        reconnecting = active.process is None
+        reconnecting = active.process is None or active.resolve_future is not None
         snapshot = active.metrics.snapshot(
             now,
             room_id=room_id,
@@ -371,6 +439,7 @@ class RecordingService(QObject):
             started = time.monotonic()
             # 先置位再入队：管理线程在轮询中可提前放弃网络解析，缩短关闭等待。
             self._shutdown_requested.set()
+            self._resolve_pool.shutdown()
             self._queue.put(("shutdown",))
             self._thread.join(self._shutdown_timeout_s)
             exited = not self._thread.is_alive()
@@ -585,6 +654,20 @@ class RecordingService(QObject):
         if active is None:
             logger.debug("停止录制请求被忽略：房间未在录制 room_id=%s", room_id)
             return
+        if active.resolve_future is not None:
+            active.resolve_future.cancel()
+            active.resolve_future = None
+            if active.resolve_kind == "reconnect":
+                # 退避后的解析发生在两个分段之间，当前没有打开的录制记录。
+                self._end_without_segment(
+                    active,
+                    "已手动停止（等待自动续录期间）",
+                    failed=True,
+                    user_requested=True,
+                )
+                return
+            # clean_exit 确认期间原分段仍未收尾，必须继续走进程停止与
+            # _close_segment，不能直接删除活动会话而留下 recording 记录。
         if active.process is None:
             # 正在等待自动续录：没有打开的录制分段，直接结束会话。
             self._end_without_segment(
@@ -614,6 +697,9 @@ class RecordingService(QObject):
                     "关闭已请求，停止后续续录处理 remaining=%s", len(actives)
                 )
                 break
+            if active.resolve_future is not None:
+                self._poll_stream_resolve(active)
+                continue
             if active.process is None:
                 self._poll_reconnect(active, now)
                 continue
@@ -719,20 +805,10 @@ class RecordingService(QObject):
         return self._reconnect_delays_s[index]
 
     def _handle_exit(self, active: _ActiveRecording, exit_code: int) -> None:
-        if exit_code == 0:
-            outcome = self._clean_exit_outcome(active)
-            if outcome == "live":
-                self._begin_reconnect(active, exit_code)
-                return
-            if outcome == "unknown":
-                logger.warning(
-                    "FFmpeg 正常退出但无法确认直播状态，按网络异常重试 room_id=%s",
-                    active.room_id,
-                )
-                self._begin_reconnect(
-                    active, exit_code, reason="无法确认直播状态（网络异常），正在自动续录"
-                )
-                return
+        if exit_code == 0 and self._has_retry_budget(active):
+            # 先异步确认直播是否仍在进行；future 完成后再执行原状态决策。
+            self._begin_stream_resolve(active, kind="clean_exit", exit_code=0)
+            return
         if self._can_retry(active, exit_code):
             self._begin_reconnect(active, exit_code)
             return
@@ -749,28 +825,29 @@ class RecordingService(QObject):
             )
         self._finalize(active, exit_code=exit_code, requested=False, error=error)
 
-    def _clean_exit_outcome(self, active: _ActiveRecording) -> str:
-        """退出码 0 后确认直播状态，返回 ``live`` / ``offline`` / ``unknown``。
-
-        退出码 0 也可能是网络中断造成的提前 EOF，必须重新解析确认：
-        - 明确直播中且有地址：按中断续录；
-        - 明确已下播：按完成收尾，避免直播结束后反复拉起；
-        - 无法确认（网络失败、风控等）：按异常重试，受续录次数预算约束。
-        没有解析器或预算已用完时保持原有行为（按完成收尾）。
-        """
-        if not self._has_retry_budget(active):
-            return "offline"
-        refresh = self._resolve_stream(active)
+    def _finish_clean_exit(self, active: _ActiveRecording, exit_code: int) -> None:
+        """处理异步直播确认结果；语义与原同步决策保持一致。"""
+        refresh = self._take_resolve_result(active)
+        if refresh is None:
+            return
         if refresh.live is True and refresh.stream_url:
             logger.warning(
                 "FFmpeg 正常退出但直播仍在进行，按网络中断续录 room_id=%s",
                 active.room_id,
             )
             active.pending_stream_url = refresh.stream_url
-            return "live"
-        if refresh.live is False:
-            return "offline"
-        return "unknown"
+            self._begin_reconnect(active, exit_code)
+            return
+        if refresh.live is not False:
+            logger.warning(
+                "FFmpeg 正常退出但无法确认直播状态，按网络异常重试 room_id=%s",
+                active.room_id,
+            )
+            self._begin_reconnect(
+                active, exit_code, reason="无法确认直播状态（网络异常），正在自动续录"
+            )
+            return
+        self._finalize(active, exit_code=exit_code, requested=False)
 
     def _begin_reconnect(
         self, active: _ActiveRecording, exit_code: Optional[int], *, reason: str = ""
@@ -835,7 +912,60 @@ class RecordingService(QObject):
             self._start_segment(active, room, stream_url)
             return
 
-        refresh = self._resolve_stream(active)
+        self._begin_stream_resolve(active, kind="reconnect")
+
+    def _begin_stream_resolve(
+        self, active: _ActiveRecording, *, kind: str, exit_code: Optional[int] = None
+    ) -> None:
+        assert self._stream_resolver is not None
+        if self._shutdown_requested.is_set():
+            return
+        try:
+            future = self._resolve_pool.submit(
+                self._stream_resolver, active.web_rid
+            )
+        except RuntimeError as e:
+            future = Future()
+            future.set_exception(e)
+        active.resolve_future = future
+        active.resolve_kind = kind
+        active.resolve_exit_code = exit_code
+
+    def _poll_stream_resolve(self, active: _ActiveRecording) -> None:
+        future = active.resolve_future
+        if future is None or not future.done():
+            return
+        if self._active.get(active.room_id) is not active:
+            return
+        if active.resolve_kind == "clean_exit":
+            self._finish_clean_exit(
+                active, active.resolve_exit_code or 0
+            )
+        else:
+            self._finish_reconnect_resolve(active)
+
+    def _take_resolve_result(self, active: _ActiveRecording) -> Optional[StreamRefresh]:
+        future = active.resolve_future
+        active.resolve_future = None
+        active.resolve_kind = ""
+        active.resolve_exit_code = None
+        if future is None:
+            return None
+        if future.cancelled():
+            return StreamRefresh(live=None, error="续录解析已取消")
+        try:
+            result = future.result()
+        except Exception as e:  # noqa: BLE001 - 解析异常按一次失败尝试处理
+            logger.warning(
+                "自动续录重新解析失败 room_id=%s: %s", active.room_id, e
+            )
+            return StreamRefresh(live=None, error=str(e))
+        return result
+
+    def _finish_reconnect_resolve(self, active: _ActiveRecording) -> None:
+        refresh = self._take_resolve_result(active)
+        if refresh is None:
+            return
         if refresh.live is False:
             logger.info(
                 "重新解析确认直播已结束，停止自动续录 room_id=%s", active.room_id
@@ -849,17 +979,23 @@ class RecordingService(QObject):
                 active, refresh.error or "重新解析未获得可用直播流地址"
             )
             return
+        # 解析在后台执行期间房间可能被删除，磁盘状态也可能变化。
+        room = self._db.get_room(active.room_id)
+        if room is None:
+            self._end_without_segment(
+                active, "房间已删除，停止自动续录", failed=True, category="other"
+            )
+            return
+        low_space = self._disk_below_threshold()
+        if low_space is not None:
+            self._end_without_segment(
+                active,
+                f"磁盘剩余空间不足（可用 {low_space:.0f} MB），停止自动续录",
+                failed=True,
+                category="disk",
+            )
+            return
         self._start_segment(active, room, refresh.stream_url)
-
-    def _resolve_stream(self, active: _ActiveRecording) -> StreamRefresh:
-        assert self._stream_resolver is not None
-        if self._shutdown_requested.is_set():
-            return StreamRefresh(live=None, error="正在退出，跳过续录解析")
-        try:
-            return self._stream_resolver(active.web_rid)
-        except Exception as e:  # noqa: BLE001 - 解析异常按一次失败尝试处理
-            logger.exception("自动续录重新解析失败 room_id=%s", active.room_id)
-            return StreamRefresh(live=None, error=str(e))
 
     def _start_segment(self, active: _ActiveRecording, room, stream_url: str) -> None:
         """为续录创建新的输出文件与录制记录，并启动 FFmpeg。"""
@@ -1027,8 +1163,14 @@ class RecordingService(QObject):
         requested: bool,
         error: str = "",
         will_retry: bool = False,
+        remove_active: bool = False,
     ) -> None:
-        """结束一个录制分段：更新数据库并发出 recording_finished。"""
+        """结束一个录制分段：更新数据库并发出 recording_finished。
+
+        最终收尾时 ``remove_active=True``。活动会话必须保留到数据库终态写入
+        和进程登记清理之后，避免 ``is_recording()`` 已为 False、历史记录却仍
+        是 recording 的可观察竞态。自动续录分段不传该参数，会话继续保留。
+        """
         size = file_size(active.file_path)
         active.session_bytes += max(0, size)
         active.session_segments += 1
@@ -1089,6 +1231,9 @@ class RecordingService(QObject):
         self._unregister_process(active.recording_id)
         if active.process is not None:
             active.process.close_streams()
+        if remove_active:
+            # 必须先提交终态并清理登记，再发布“不再活动”的状态。
+            self._drop_active(active)
         self.recording_finished.emit(
             active.room_id,
             {
@@ -1113,13 +1258,15 @@ class RecordingService(QObject):
         requested: bool,
         error: str = "",
     ) -> None:
-        if not self._drop_active(active):
-            return
+        with self._active_lock:
+            if self._active.get(active.room_id) is not active:
+                return
         self._close_segment(
             active,
             exit_code=exit_code,
             requested=requested,
             error=error,
+            remove_active=True,
         )
 
     def _stop_all(self) -> None:

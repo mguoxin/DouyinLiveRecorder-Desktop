@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import sys
+import threading
 import time
 from pathlib import Path
 
@@ -138,6 +139,46 @@ def test_start_and_stop_persists_history(env, qt_app):
     assert row["status"] == "completed"
     assert row["ended_at"] is not None
     assert row["file_size"] > 0
+
+
+def test_stop_publishes_inactive_only_after_history_commit(
+    env, qt_app, monkeypatch
+):
+    """数据库终态提交前，房间不能从活动表提前消失。"""
+    service = env.service()
+    started: list[dict] = []
+    finished: list[dict] = []
+    service.recording_started.connect(lambda rid, snap: started.append(snap))
+    service.recording_finished.connect(lambda rid, snap: finished.append(snap))
+
+    original_finish = env.db.finish_recording
+    commit_started = threading.Event()
+    allow_commit = threading.Event()
+
+    def delayed_finish(*args, **kwargs):
+        commit_started.set()
+        assert allow_commit.wait(10), "测试未及时释放数据库写入"
+        return original_finish(*args, **kwargs)
+
+    monkeypatch.setattr(env.db, "finish_recording", delayed_finish)
+    service.start_recording(env.room_id, "https://example.invalid/live.flv")
+    _wait_for(qt_app, lambda: bool(started))
+    service.stop_recording(env.room_id)
+    assert commit_started.wait(10)
+    try:
+        qt_app.processEvents()
+        assert service.is_recording(env.room_id) is True
+        assert (
+            env.db.get_recording(started[0]["recording_id"])["status"] == "recording"
+        )
+    finally:
+        allow_commit.set()
+
+    _wait_for(qt_app, lambda: bool(finished))
+    assert service.is_recording(env.room_id) is False
+    row = env.db.get_recording(finished[0]["recording_id"])
+    assert row["status"] == "completed"
+    assert row["ended_at"] is not None
 
 
 def test_recording_links_to_monitor_session(env, qt_app):
@@ -779,6 +820,65 @@ def test_terminal_segment_failure_is_not_marked_will_retry(env, qt_app):
     assert finished[0]["status"] == "failed"
     assert finished[0]["will_retry"] is False
     assert recovered == []
+
+
+def test_blocked_resolver_does_not_block_other_rooms_or_shutdown(env, qt_app):
+    """A 房间解析失控时，B 房间停止和录制线程关闭仍可完成。"""
+    room_b = env.db.add_room("rec-room-b", "另一主播")
+    resolver_started = threading.Event()
+    release_resolver = threading.Event()
+    resolver_calls: list[str] = []
+
+    def blocked_resolver(web_rid: str):
+        resolver_calls.append(web_rid)
+        resolver_started.set()
+        assert release_resolver.wait(15), "测试未释放续录解析"
+        return StreamRefresh(live=None, error="late result")
+
+    service = env.service(
+        "flaky:1",
+        stream_resolver=blocked_resolver,
+        reconnect_delays_s=(0.02,),
+        poll_interval_s=0.02,
+        shutdown_timeout_s=3.0,
+    )
+    started: list[tuple[int, dict]] = []
+    finished: list[tuple[int, dict]] = []
+    service.recording_started.connect(
+        lambda rid, snap: started.append((rid, snap))
+    )
+    service.recording_finished.connect(
+        lambda rid, snap: finished.append((rid, snap))
+    )
+
+    try:
+        service.start_recording(env.room_id, "https://example.invalid/a.flv")
+        service.start_recording(room_b, "https://example.invalid/b.flv")
+        _wait_for(qt_app, lambda: len(started) == 2)
+        assert resolver_started.wait(10)
+        time.sleep(0.25)
+        # 管理线程反复轮询时，同一房间不得并发提交多个解析。
+        assert resolver_calls == ["rec-room"]
+        assert service.is_recording(env.room_id) is True
+
+        started_at = time.monotonic()
+        service.stop_recording(room_b)
+        _wait_for(
+            qt_app,
+            lambda: any(rid == room_b for rid, _snap in finished),
+            timeout=5.0,
+        )
+        assert time.monotonic() - started_at < 5.0
+        assert service.is_recording(room_b) is False
+        assert service.is_recording(env.room_id) is True
+
+        service.stop_recording(env.room_id)
+        _wait_for(qt_app, lambda: not service.is_recording(env.room_id))
+        report = service.shutdown()
+        assert report.thread_exited is True
+        assert report.remaining_active == 0
+    finally:
+        release_resolver.set()
 
 
 def test_manual_stop_while_waiting_does_not_emit_error(env, qt_app):
