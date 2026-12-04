@@ -614,7 +614,8 @@ class LogWidget(QPlainTextEdit):
         font.setStyleHint(QFont.StyleHint.Monospace)
         self.setFont(font)
         self._messages: deque[tuple[Optional[int], str]] = deque()
-        self._level_counts = [0, 0, 0]  # 普通 / 警告 / 错误
+        # 键为过滤等级：0=普通，2=警告，3=错误；不能直接作为列表下标。
+        self._level_counts = {0: 0, 2: 0, 3: 0}
         self._tokens: ThemeTokens = LIGHT
         self._filter_level = 0
         self._max_blocks = max_blocks
@@ -639,7 +640,11 @@ class LogWidget(QPlainTextEdit):
         return 0
 
     def counts(self) -> tuple[int, int, int]:
-        return tuple(self._level_counts)  # type: ignore[return-value]
+        return (
+            self._level_counts[0],
+            self._level_counts[2],
+            self._level_counts[3],
+        )
 
     def error_text(self) -> str:
         return "\n".join(
@@ -671,7 +676,7 @@ class LogWidget(QPlainTextEdit):
 
     def clear_log(self) -> None:
         self._messages.clear()
-        self._level_counts = [0, 0, 0]
+        self._level_counts = {0: 0, 2: 0, 3: 0}
         self.clear()
         self.stats_changed.emit()
 

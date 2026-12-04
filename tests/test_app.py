@@ -6,15 +6,18 @@ import asyncio
 import logging
 import os
 import sys
+import threading
 import time
 from pathlib import Path
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
 import pytest
+from PySide6.QtCore import QTimer
 from PySide6.QtWidgets import QApplication
 
 from dlrecorder.application.app import Application
+from dlrecorder.douyin.profile import UserProfile
 from dlrecorder.domain.models import validate_web_rid
 from dlrecorder.domain.states import ParseResult
 from dlrecorder.infrastructure.db import Database
@@ -110,6 +113,81 @@ def test_segment_finished_still_renders_file_size(app):
     )
 
     assert "2048 字节" in app.main_window.status_label.text()
+
+
+def test_room_resolution_is_async_and_single_flight(app):
+    """联网解析阻塞时 GUI 事件循环仍可运行，且不会重复发起解析。"""
+    window = app.main_window
+    started = threading.Event()
+    release = threading.Event()
+    calls = {"count": 0}
+    main_thread = threading.get_ident()
+    callback_threads: list[int] = []
+
+    def blocking_resolver(raw):
+        calls["count"] += 1
+        started.set()
+        assert release.wait(10), "测试未释放房间解析"
+        return UserProfile(sec_uid="", web_rid="async-room", nickname=""), ""
+
+    def on_success(context, profile):
+        callback_threads.append(threading.get_ident())
+        window._complete_add_room(context, profile)
+
+    context = {"name": "异步添加"}
+    window._start_room_resolve(
+        mode="add",
+        raw="https://www.douyin.com/user/test",
+        operation=blocking_resolver,
+        on_success=on_success,
+        **context,
+    )
+    _wait_for(lambda: started.is_set())
+    try:
+        gui_called = {"value": False}
+        QTimer.singleShot(0, lambda: gui_called.__setitem__("value", True))
+        _wait_for(lambda: gui_called["value"])
+        assert window.rooms_page.btn_add.isEnabled() is False
+
+        # 解析进行中再次触发，不得启动第二个网络请求。
+        window._on_add_room()
+        assert calls["count"] == 1
+        assert app.service.get_rooms() == []
+    finally:
+        release.set()
+
+    _wait_for(lambda: len(app.service.get_rooms()) == 1)
+    room = app.service.get_rooms()[0]
+    assert room.web_rid == "async-room"
+    assert room.display_name == "异步添加"
+    assert callback_threads == [main_thread]
+    assert window.rooms_page.btn_add.isEnabled() is True
+
+
+def test_edit_room_resolution_uses_background_worker(app):
+    room_id = app.service.add_room("old-room", "旧名称")
+    assert room_id is not None
+    window = app.main_window
+    resolved: list[str] = []
+
+    def resolve(raw):
+        resolved.append(raw)
+        return "new-room", ""
+
+    window._start_room_resolve(
+        mode="edit",
+        raw="https://www.douyin.com/user/test",
+        room_id=room_id,
+        display_name="新名称",
+        operation=resolve,
+        on_success=window._complete_edit_room,
+    )
+    _wait_for(lambda: window._room_resolve_running is False)
+    room = app.service.get_room(room_id)
+    assert room is not None
+    assert room.web_rid == "new-room"
+    assert room.display_name == "新名称"
+    assert resolved == ["https://www.douyin.com/user/test"]
 
 
 def test_add_room_persists_to_db(app):

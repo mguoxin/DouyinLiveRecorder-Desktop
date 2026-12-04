@@ -141,6 +141,11 @@ class MainWindow(QMainWindow):
         self._shutdown_ok = True
         self._diagnostics_running = False
         self._closing_overlay: Optional[QFrame] = None
+        self._room_resolve_running = False
+        self._room_resolve_thread: Optional[threading.Thread] = None
+        self._room_resolve_result: dict = {}
+        self._room_resolve_context: dict = {}
+        self._room_resolve_timer: Optional[QTimer] = None
 
         self.setWindowTitle(f"抖音直播录制工具 v{__version__}")
         # 1120×740 是常规桌面下的默认窗口；1024×640 是各页面完整显示时
@@ -531,18 +536,23 @@ class MainWindow(QMainWindow):
     # 房间操作
     # ------------------------------------------------------------------
     def _on_add_room(self) -> None:
+        if self._room_resolve_running:
+            return
         dialog = AddRoomDialog(self)
         if dialog.exec() != AddRoomDialog.DialogCode.Accepted:
             return
         raw_web_rid, name = dialog.values()
-        QApplication.setOverrideCursor(Qt.CursorShape.WaitCursor)
-        try:
-            profile, error = self._service.resolve_input(raw_web_rid)
-        finally:
-            QApplication.restoreOverrideCursor()
-        if profile is None:
-            show_warning(self, "无法添加直播间", error)
-            return
+        self._start_room_resolve(
+            mode="add",
+            raw=raw_web_rid,
+            name=name,
+            operation=self._service.resolve_input,
+            on_success=self._complete_add_room,
+        )
+
+    def _complete_add_room(self, context: dict, profile) -> None:
+        raw_web_rid = context["raw"]
+        name = context["name"]
         # 主页链接解析出身份资料后，先展示解析结果供用户确认；
         # 直接输入房间号/直播间链接不额外打扰用户。
         if is_user_profile_input(raw_web_rid) and (
@@ -573,6 +583,8 @@ class MainWindow(QMainWindow):
         self._refresh_summary()
 
     def _on_edit_room(self) -> None:
+        if self._room_resolve_running:
+            return
         room_id = self.room_list.selected_room_id()
         if room_id is None:
             show_info(self, "提示", "请先选择一个直播间。")
@@ -591,14 +603,18 @@ class MainWindow(QMainWindow):
                 self, "更新失败", "监控中不能修改直播间 ID，请先停止监控"
             )
             return
-        QApplication.setOverrideCursor(Qt.CursorShape.WaitCursor)
-        try:
-            resolved, error = self._service.resolve_web_rid(raw)
-        finally:
-            QApplication.restoreOverrideCursor()
-        if resolved is None:
-            show_warning(self, "更新失败", error)
-            return
+        self._start_room_resolve(
+            mode="edit",
+            raw=raw,
+            room_id=room_id,
+            display_name=display_name,
+            operation=self._service.resolve_web_rid,
+            on_success=self._complete_edit_room,
+        )
+
+    def _complete_edit_room(self, context: dict, resolved: str) -> None:
+        room_id = context["room_id"]
+        display_name = context["display_name"]
         ok, error = self._service.update_room(
             room_id, web_rid=resolved, display_name=display_name
         )
@@ -606,6 +622,94 @@ class MainWindow(QMainWindow):
             show_warning(self, "更新失败", error)
         else:
             self.status_label.setText(f"直播间 {room_id} 已更新")
+
+    def _start_room_resolve(
+        self,
+        *,
+        mode: str,
+        raw: str,
+        operation: Callable[[str], tuple],
+        on_success: Callable[[dict, object], None],
+        **context,
+    ) -> None:
+        """在后台执行可能联网的房间解析，GUI 线程只处理结果。
+
+        工作线程不读取或修改任何 Qt 控件；定时器在主线程轮询完成状态。
+        解析期间只禁用添加/编辑入口，不阻止停止录制、其他页面或退出。
+        """
+        if self._room_resolve_running:
+            return
+        result: dict = {}
+        resolve_context = {
+            "mode": mode,
+            "raw": raw,
+            "on_success": on_success,
+            **context,
+        }
+
+        def work() -> None:
+            try:
+                result["value"] = operation(raw)
+            except Exception as e:  # noqa: BLE001 - 后台异常必须回到界面提示
+                logger.exception("房间输入解析失败 mode=%s", mode)
+                result["error"] = str(e)
+
+        self._room_resolve_result = result
+        self._room_resolve_context = resolve_context
+        self._room_resolve_running = True
+        self.rooms_page.btn_add.setEnabled(False)
+        self.rooms_page.btn_edit.setEnabled(False)
+        self.status_label.setText("正在解析直播间/主播主页，请稍候…")
+
+        timer = QTimer(self)
+        timer.setInterval(100)
+
+        def poll() -> None:
+            if thread is not None and thread.is_alive():
+                return
+            timer.stop()
+            self._room_resolve_timer = None
+            self._room_resolve_running = False
+            self._room_resolve_thread = None
+            self.rooms_page.btn_add.setEnabled(True)
+            self._update_room_actions()
+            if self._closing:
+                return
+            error = result.get("error", "")
+            value = result.get("value")
+            if error:
+                title = "无法添加直播间" if mode == "add" else "更新失败"
+                show_warning(self, title, f"解析失败：{error}")
+                self.status_label.setText("房间解析失败")
+                return
+            if value is None:
+                return
+            if mode == "add":
+                profile, resolve_error = value
+                if profile is None:
+                    show_warning(self, "无法添加直播间", resolve_error)
+                    self.status_label.setText("无法识别该直播间或主播主页")
+                    return
+                payload = profile
+            else:
+                resolved, resolve_error = value
+                if resolved is None:
+                    show_warning(self, "更新失败", resolve_error)
+                    self.status_label.setText("直播间 ID 解析失败")
+                    return
+                payload = resolved
+            self._room_resolve_context = {}
+            self._room_resolve_result = {}
+            on_success(resolve_context, payload)
+
+        thread = threading.Thread(
+            target=work, name=f"dlr-room-resolve-{mode}", daemon=True
+        )
+        self._room_resolve_thread = thread
+        self._room_resolve_timer = timer
+        timer.timeout.connect(poll)
+        thread.start()
+        timer.start()
 
     def _on_remove_room(self) -> None:
         room_id = self.room_list.selected_room_id()
@@ -762,12 +866,14 @@ class MainWindow(QMainWindow):
         room_id = self.room_list.selected_room_id()
         if room_id is None:
             self.rooms_page.set_action_state(False, False, False)
-            return
-        self.rooms_page.set_action_state(
-            True,
-            self._service.is_monitoring(room_id),
-            self._recording.is_recording(room_id),
-        )
+        else:
+            self.rooms_page.set_action_state(
+                True,
+                self._service.is_monitoring(room_id),
+                self._recording.is_recording(room_id),
+            )
+        if self._room_resolve_running:
+            self.rooms_page.btn_edit.setEnabled(False)
 
     # ------------------------------------------------------------------
     # 后台事件

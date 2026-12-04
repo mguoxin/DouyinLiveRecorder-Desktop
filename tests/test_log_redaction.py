@@ -125,6 +125,30 @@ def test_setup_logging_writes_redacted_log(tmp_path):
         root.setLevel(saved_level)
 
 
+def test_log_widget_counts_error_and_warning_levels_without_index_error(qt_app):
+    from dlrecorder.presentation.widgets import LogWidget
+
+    widget = LogWidget(max_blocks=2)
+    try:
+        widget.append_log(logging.INFO, "普通信息")
+        widget.append_log(logging.WARNING, "警告信息")
+        widget.append_log(logging.ERROR, "错误信息")
+
+        assert widget.counts() == (1, 1, 1)
+        assert "错误信息" in widget.error_text()
+        widget.set_level_filter(3)
+        assert "错误信息" in widget.toPlainText()
+        assert "警告信息" not in widget.toPlainText()
+
+        # 超过最大条数淘汰旧消息时，计数也必须按同一等级键回收。
+        widget.append_log(logging.CRITICAL, "第二条错误")
+        assert widget.counts() == (0, 0, 2)
+        widget.clear_log()
+        assert widget.counts() == (0, 0, 0)
+    finally:
+        widget.close()
+
+
 def test_diagnostic_export_redacts_chinese_path_with_spaces(tmp_path: Path):
     log_dir = tmp_path / "logs"
     log_dir.mkdir(parents=True)
