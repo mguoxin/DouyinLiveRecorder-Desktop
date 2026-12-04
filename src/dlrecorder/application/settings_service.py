@@ -304,26 +304,21 @@ class SettingsService:
             ),
             archive_delete_source=validate_bool(settings.archive_delete_source),
         )
-        self._db.set_setting(KEY_FFMPEG_PATH, normalized.ffmpeg_path)
-        self._db.set_setting(KEY_RECORDINGS_DIR, str(normalized.recordings_dir))
-        self._db.set_setting(
-            KEY_MONITOR_INTERVAL, str(normalized.monitor_interval_s)
-        )
-        self._db.set_setting(KEY_MIN_FREE_MB, str(normalized.min_free_mb))
-        self._db.set_setting(KEY_QUALITY, normalized.quality)
-        self._db.set_setting(
-            KEY_ARCHIVE_ENABLED, "1" if normalized.archive_enabled else "0"
-        )
-        self._db.set_setting(KEY_ARCHIVE_ROOT_DIR, str(normalized.archive_root_dir))
-        self._db.set_setting(
-            KEY_ARCHIVE_FOLDER_TEMPLATE, normalized.archive_folder_template
-        )
-        self._db.set_setting(
-            KEY_ARCHIVE_NAME_TEMPLATE, normalized.archive_name_template
-        )
-        self._db.set_setting(
-            KEY_ARCHIVE_DELETE_SOURCE,
-            "1" if normalized.archive_delete_source else "0",
+        self._db.set_settings(
+            {
+                KEY_FFMPEG_PATH: normalized.ffmpeg_path,
+                KEY_RECORDINGS_DIR: str(normalized.recordings_dir),
+                KEY_MONITOR_INTERVAL: str(normalized.monitor_interval_s),
+                KEY_MIN_FREE_MB: str(normalized.min_free_mb),
+                KEY_QUALITY: normalized.quality,
+                KEY_ARCHIVE_ENABLED: "1" if normalized.archive_enabled else "0",
+                KEY_ARCHIVE_ROOT_DIR: str(normalized.archive_root_dir),
+                KEY_ARCHIVE_FOLDER_TEMPLATE: normalized.archive_folder_template,
+                KEY_ARCHIVE_NAME_TEMPLATE: normalized.archive_name_template,
+                KEY_ARCHIVE_DELETE_SOURCE: (
+                    "1" if normalized.archive_delete_source else "0"
+                ),
+            }
         )
         logger.info(
             "设置已保存: ffmpeg=%s recordings=%s interval=%ss min_free=%sMB quality=%s "

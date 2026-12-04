@@ -1,6 +1,7 @@
 """软件设置服务与设置界面测试（不发起任何网络请求）。"""
 from __future__ import annotations
 
+import sqlite3
 from pathlib import Path
 
 import pytest
@@ -71,6 +72,46 @@ def test_save_persists_all_values(service, tmp_path):
     reloaded = settings_service.load()
     assert reloaded == saved
     assert db.get_setting("monitor.interval_s") == "45.0"
+
+
+def test_save_rolls_back_all_values_when_a_middle_write_fails(
+    service, tmp_path
+):
+    settings_service, db, config = service
+    db.set_setting("recording.ffmpeg_path", "ffmpeg-before")
+    db.set_setting("monitor.interval_s", "30.0")
+    db.set_setting("recording.quality", "HD")
+    db._get_conn().execute(
+        """
+        CREATE TRIGGER inject_quality_failure
+        BEFORE UPDATE OF value ON settings
+        WHEN NEW.key = 'recording.quality'
+        BEGIN
+            SELECT RAISE(ABORT, 'injected settings failure');
+        END
+        """
+    )
+
+    with pytest.raises(sqlite3.DatabaseError, match="injected settings failure"):
+        settings_service.save(
+            AppSettings(
+                "ffmpeg-after",
+                tmp_path / "new-recordings",
+                90.0,
+                2048,
+                quality="OD",
+                archive_enabled=True,
+                archive_root_dir=tmp_path / "new-archive",
+            )
+        )
+
+    assert db.get_setting("recording.ffmpeg_path") == "ffmpeg-before"
+    assert db.get_setting("monitor.interval_s") == "30.0"
+    assert db.get_setting("recording.quality") == "HD"
+    # 失败项之后的写入也必须随事务回滚。
+    assert db.get_setting("archive.enabled", "") == ""
+    assert db.get_setting("archive.delete_source", "") == ""
+    assert settings_service.load().quality == "HD"
 
 
 def test_invalid_settings_are_rejected_without_writing(service, tmp_path):

@@ -16,7 +16,7 @@ import threading
 import uuid
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Any, Optional, Sequence
+from typing import Any, Mapping, Optional, Sequence
 
 from ..domain.automation_rules import RULE_TYPES
 from ..domain.models import Room
@@ -1484,14 +1484,29 @@ class Database:
         return row["value"] if row else default
 
     def set_setting(self, key: str, value: str) -> None:
+        self.set_settings({key: value})
+
+    def set_settings(self, values: Mapping[str, str]) -> None:
+        """在同一个写事务中保存多项设置；任一项失败则全部回滚。"""
+        if not values:
+            return
         now = _now_iso()
+        rows = [(key, value, now) for key, value in values.items()]
         with self._lock:
-            cur = self._get_conn().cursor()
-            cur.execute(
-                "INSERT INTO settings(key, value, updated_at) VALUES (?, ?, ?)"
-                " ON CONFLICT(key) DO UPDATE SET value=excluded.value, updated_at=excluded.updated_at",
-                (key, value, now),
-            )
+            conn = self._get_conn()
+            try:
+                conn.execute("BEGIN IMMEDIATE")
+                conn.executemany(
+                    "INSERT INTO settings(key, value, updated_at) VALUES (?, ?, ?)"
+                    " ON CONFLICT(key) DO UPDATE SET value=excluded.value,"
+                    " updated_at=excluded.updated_at",
+                    rows,
+                )
+                conn.commit()
+            except Exception:
+                if conn.in_transaction:
+                    conn.rollback()
+                raise
 
     # ---------- recordings ----------
     def start_recording(
