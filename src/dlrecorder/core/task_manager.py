@@ -81,6 +81,8 @@ class MonitorWorker(QThread):
 
     # 信号：room_id, state_snapshot
     room_state_updated = Signal(int, dict)
+    # 信号：room_id, 公开主播昵称（用于昵称变化后的自动更新）
+    room_meta_updated = Signal(int, str)
     task_error = Signal(int, str)
     task_stopped = Signal(int)
 
@@ -277,6 +279,10 @@ class MonitorWorker(QThread):
                             # 成功解析时同步流地址；失败时保留最后一次已知地址。
                             room.state.last_stream_url = detail.stream_url
                         snap = snapshot_state(room.state)
+                    anchor_name = (getattr(detail, "anchor_name", "") or "").strip()
+                    if anchor_name:
+                        # 昵称变化由应用层判断是否需要写库，避免覆盖用户自定义名称。
+                        self.room_meta_updated.emit(room.id, anchor_name)
                     self.room_state_updated.emit(room.id, snap)
                 finally:
                     current = self._tasks.get(room.id)

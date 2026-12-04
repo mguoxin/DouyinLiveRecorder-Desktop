@@ -7,9 +7,7 @@ from __future__ import annotations
 import http.cookiejar
 import logging
 import os
-import sys
 import time
-import urllib.request
 from pathlib import Path
 from typing import Any, Callable, Optional
 
@@ -24,13 +22,14 @@ from ..douyin.adapter import DouyinParseAdapter
 from ..douyin.engine.parser import EngineDouyinParser
 from ..douyin.parser import DouyinParser, MockParser, RealDouyinParser
 from ..infrastructure.backup import apply_pending_restore
-from ..infrastructure.config import AppConfig
+from ..infrastructure.config import AppConfig, resolve_base_dir
 from ..infrastructure.db import Database
-from ..infrastructure.http_client import UrllibHttpClient
+from ..infrastructure.http_client import HttpClient, UrllibHttpClient
 from ..infrastructure.logging_config import setup_logging
 from ..infrastructure.disk import free_space_mb
 from ..infrastructure.media_probe import MediaProber
 from ..infrastructure.process_registry import ProcessRegistry
+from ..infrastructure.proxy import ProxySettings
 from ..presentation.main_window import MainWindow
 from ..presentation.theme import ThemeManager, install_chinese_translations
 from .archive_service import ArchiveService
@@ -51,25 +50,25 @@ def _default_base_dir() -> Path:
     - ``DLR_DATA_DIR`` 显式指定时优先使用（自动化验收/测试用于隔离数据）。
     - 打包运行时使用可执行文件所在目录，避免从不同工作目录启动时在别处
       生成新的空数据库，导致用户看不到自己的房间与历史。
-    - 源码运行保持当前工作目录。
+    - 源码运行保持当前工作目录；启动日志与设置界面会明示来源。
     """
-    override = os.environ.get("DLR_DATA_DIR", "").strip()
-    if override:
-        return Path(override).expanduser()
-    if getattr(sys, "frozen", False):
-        return Path(sys.executable).resolve().parent
-    return Path.cwd()
+    return resolve_base_dir()[0]
 
 
 def _build_parser(
     *,
     quality: str = "UHD",
     cookie_provider: Optional[Callable[[], Optional[str]]] = None,
+    proxy: Optional[ProxySettings] = None,
+    http_client: Optional[HttpClient] = None,
 ) -> DouyinParser:
     """生产默认使用真实解析器；``DLR_PARSER=mock`` 仅用于开发/自动化验证。
 
     Mock 模式下可用 ``DLR_MOCK_STREAM_URL`` 指定本地媒体或本地测试流，
     用于不访问抖音的端到端录制验证。
+
+    真实模式下主解析与回退解析共享同一个 HTTP 客户端（含 CookieJar）和
+    同一份代理快照，避免回退分支意外退回匿名或直连。
     """
     if os.environ.get("DLR_PARSER", "real").strip().lower() == "mock":
         parser = MockParser()
@@ -80,14 +79,19 @@ def _build_parser(
     # 匿名 Cookie 会话（ttwid 等）；用户 Cookie 由 CredentialStore 加密保存，
     # 每次解析时按需读取，不进入日志与配置表。
     # 主链路：上游引擎（web enter + a_bogus）；回退：公开直播页内嵌数据。
+    proxy = proxy or ProxySettings.from_env()
     jar = http.cookiejar.CookieJar()
-    opener = urllib.request.build_opener(urllib.request.HTTPCookieProcessor(jar))
-    legacy = RealDouyinParser(UrllibHttpClient(opener), timeout_s=15.0)
+    client = http_client or UrllibHttpClient(proxy=proxy, cookie_jar=jar)
+    legacy = RealDouyinParser(
+        client, timeout_s=15.0, cookie_provider=cookie_provider
+    )
     engine = EngineDouyinParser(
         quality=quality,
         timeout_s=10.0,
         fallback=legacy,
         cookie_provider=cookie_provider,
+        http_client=client,
+        proxy=proxy,
     )
     # 契约校验与重试/熔断在适配层完成，监控循环只接收分类结果。
     return DouyinParseAdapter(engine)
@@ -102,10 +106,24 @@ class Application:
         *,
         recording_options: Optional[dict[str, Any]] = None,
     ) -> None:
-        base = Path(base_dir) if base_dir else _default_base_dir()
-        self.config = AppConfig.from_base_dir(base)
+        if base_dir is not None:
+            base = Path(base_dir)
+            source = "显式指定"
+        else:
+            base, source = resolve_base_dir()
+        self.config = AppConfig.from_base_dir(base, source=source)
         setup_logging(self.config.log_dir)
-        logger.info("应用初始化，版本=%s，数据目录=%s", __version__, self.config.data_dir)
+        logger.info(
+            "应用初始化，版本=%s，数据目录=%s（来源=%s）",
+            __version__,
+            self.config.data_dir,
+            self.config.base_dir_source,
+        )
+        if source == "当前工作目录":
+            logger.warning(
+                "源码运行未设置 DLR_DATA_DIR，数据目录跟随当前工作目录；"
+                "更换工作目录会读取不同数据目录"
+            )
 
         # 恢复请求必须在打开数据库之前应用。
         restore = apply_pending_restore(self.config.data_dir)
@@ -393,8 +411,8 @@ class Application:
             self.service.set_monitor_interval(settings.monitor_interval_s)
             if hasattr(self.parser, "set_quality"):
                 self.parser.set_quality(settings.quality)
-            if hasattr(self.parser, "set_cookie"):
-                self.parser.set_cookie(self.settings.load_cookie())
+            # Cookie 由 cookie_provider 在每次解析时读取，避免缓存覆盖或
+            # 解密失败时静默沿用旧值。
         except (OSError, ValueError) as e:
             logger.error("应用运行时设置失败: %s", e, exc_info=True)
             return

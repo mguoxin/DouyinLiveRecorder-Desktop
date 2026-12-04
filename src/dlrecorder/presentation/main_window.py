@@ -10,7 +10,7 @@ from datetime import datetime
 from pathlib import Path
 from typing import Callable, Optional
 
-from PySide6.QtCore import QEvent, QTimer, QUrl, Qt, Signal
+from PySide6.QtCore import QEvent, QSize, QTimer, QUrl, Qt, Signal
 from PySide6.QtGui import QDesktopServices
 from PySide6.QtWidgets import (
     QApplication,
@@ -20,6 +20,8 @@ from PySide6.QtWidgets import (
     QMainWindow,
     QProgressBar,
     QProgressDialog,
+    QPushButton,
+    QScrollArea,
     QStackedWidget,
     QStatusBar,
     QVBoxLayout,
@@ -33,7 +35,7 @@ from ..application.recording_library_service import RecordingLibraryService
 from ..application.recording_service import RecordingService
 from ..application.settings_service import AppSettings, SettingsService
 from ..application.statistics_service import StatisticsService
-from ..domain.models import validate_web_rid
+from ..domain.models import is_user_profile_input
 from ..infrastructure.backup import prepare_restore, verify_sqlite
 from ..infrastructure.db import Database
 from ..infrastructure.diagnostics import (
@@ -46,13 +48,21 @@ from .automation_page import AutomationPage
 from .library_page import LibraryPage
 from .stats_page import StatsPage
 from .notification_center import NotificationCenter
-from .pages import HistoryPage, LogsPage, RoomsPage, SettingsPage, Sidebar
+from .pages import (
+    HistoryPage,
+    LogsPage,
+    RoomsPage,
+    SettingsPage,
+    Sidebar,
+    TasksPage,
+)
 from .theme import ThemeManager
 from .tray import TrayController
 from .window_trace import trace as trace_window
 from .widgets import (
     AddRoomDialog,
     QtLogBridge,
+    ResolveResultDialog,
     RoomEditDialog,
     ask_confirm,
     choose_existing_file,
@@ -64,12 +74,33 @@ from .widgets import (
 logger = logging.getLogger(__name__)
 
 PAGE_ROOMS = 0
-PAGE_HISTORY = 1
-PAGE_LIBRARY = 2
-PAGE_AUTOMATION = 3
-PAGE_STATS = 4
-PAGE_LOGS = 5
-PAGE_SETTINGS = 6
+PAGE_TASKS = 1
+PAGE_HISTORY = 2
+PAGE_LIBRARY = 3
+PAGE_AUTOMATION = 4
+PAGE_STATS = 5
+PAGE_LOGS = 6
+PAGE_SETTINGS = 7
+
+PAGE_TITLES = (
+    "主播监控",
+    "录制任务",
+    "录制历史",
+    "录制库",
+    "自动化",
+    "统计",
+    "运行日志",
+    "设置",
+)
+
+_HEALTH_LABELS = {
+    "good": "良好",
+    "recovering": "恢复中",
+    "stalled": "停滞",
+    "degraded": "降速",
+    "reconnecting": "重连中",
+    "failed": "失败",
+}
 
 
 class MainWindow(QMainWindow):
@@ -112,10 +143,22 @@ class MainWindow(QMainWindow):
         self._closing_overlay: Optional[QFrame] = None
 
         self.setWindowTitle(f"抖音直播录制工具 v{__version__}")
-        self.resize(1120, 740)
-        # 1024×640 是实测可完整显示各页面工具栏与统计卡片的最小尺寸；
-        # 更窄时统计卡片与页头按钮会互相挤压并被裁剪。
-        self.setMinimumSize(1024, 640)
+        # 1120×740 是常规桌面下的默认窗口；1024×640 是各页面完整显示时
+        # 需要的最小尺寸。高 DPI（例如 200% 缩放）的小屏幕上可用工作区可能
+        # 只有 960×516，若固定最小尺寸会大于桌面，窗口标题栏与底部被裁掉。
+        # 这里按实际工作区同步下调默认尺寸和最小尺寸，页面内容在放不下时
+        # 由中央滚动区提供滚动，而不是压缩字体或控件。
+        default_width, default_height = 1120, 780
+        min_width, min_height = 1024, 640
+        screen = QApplication.primaryScreen()
+        if screen is not None:
+            available = screen.availableGeometry()
+            default_width = min(default_width, available.width())
+            default_height = min(default_height, available.height())
+            min_width = min(min_width, available.width())
+            min_height = min(min_height, available.height())
+        self.setMinimumSize(min_width, min_height)
+        self.resize(default_width, default_height)
         self.setWindowIcon(icons.app_icon())
 
         # 日志桥接（处理器由 QtLogBridge 自行挂载，关闭时必须解除）
@@ -141,6 +184,12 @@ class MainWindow(QMainWindow):
         self._setup_tray()
         self._apply_theme()
         self._refresh_summary()
+        self._refresh_tasks()
+
+        self._tasks_timer = QTimer(self)
+        self._tasks_timer.setInterval(1000)
+        self._tasks_timer.timeout.connect(self._on_tasks_tick)
+        self._tasks_timer.start()
 
     # ------------------------------------------------------------------
     # 构建
@@ -156,11 +205,61 @@ class MainWindow(QMainWindow):
         self.sidebar = Sidebar()
         root.addWidget(self.sidebar)
 
+        workspace = QWidget()
+        workspace.setObjectName("Workspace")
+        workspace_layout = QVBoxLayout(workspace)
+        workspace_layout.setContentsMargins(0, 0, 0, 0)
+        workspace_layout.setSpacing(0)
+
+        topbar = QFrame()
+        topbar.setObjectName("Topbar")
+        topbar.setFixedHeight(58)
+        top_layout = QHBoxLayout(topbar)
+        top_layout.setContentsMargins(26, 0, 20, 0)
+        top_layout.setSpacing(9)
+        self.crumb_root = QLabel("抖音直播录制")
+        self.crumb_root.setObjectName("BreadcrumbRoot")
+        self.crumb_slash = QLabel("/")
+        self.crumb_slash.setObjectName("BreadcrumbSlash")
+        self.crumb_current = QLabel(PAGE_TITLES[0])
+        self.crumb_current.setObjectName("BreadcrumbCurrent")
+        top_layout.addWidget(self.crumb_root)
+        top_layout.addWidget(self.crumb_slash)
+        top_layout.addWidget(self.crumb_current)
+        top_layout.addStretch(1)
+
+        self.connection_pill = QLabel("正在载入…")
+        self.connection_pill.setObjectName("ConnectionPill")
+        top_layout.addWidget(self.connection_pill)
+        self.btn_top_refresh = QPushButton("刷新")
+        self.btn_top_refresh.setProperty("variant", "ghost")
+        self.btn_top_refresh.setIconSize(QSize(15, 15))
+        self.btn_top_refresh.setToolTip("刷新当前页面")
+        self.btn_top_refresh.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.btn_top_refresh.clicked.connect(self._on_refresh_clicked)
+        top_layout.addWidget(self.btn_top_refresh)
+        workspace_layout.addWidget(topbar)
+        self.topbar = topbar
+
         self.pages = QStackedWidget()
         self.pages.setObjectName("ContentRoot")
+        # 页面放入滚动区：高 DPI 小屏（工作区可能小于页面最小尺寸）时
+        # 保持控件原始尺寸与可读性，通过滚动访问完整内容，避免重叠与裁切。
+        self.page_scroll = QScrollArea()
+        self.page_scroll.setObjectName("PageScroll")
+        self.page_scroll.setFrameShape(QFrame.Shape.NoFrame)
+        self.page_scroll.setWidgetResizable(True)
+        self.page_scroll.setVerticalScrollBarPolicy(
+            Qt.ScrollBarPolicy.ScrollBarAsNeeded
+        )
+        self.page_scroll.setHorizontalScrollBarPolicy(
+            Qt.ScrollBarPolicy.ScrollBarAsNeeded
+        )
+        self.page_scroll.setWidget(self.pages)
         self.rooms_page = RoomsPage(self._auto_record)
         if self._recording is not None:
             self.rooms_page.set_metrics_provider(self._recording.metrics_snapshot)
+        self.tasks_page = TasksPage()
         self.history_page = HistoryPage()
         self.library_page: Optional[LibraryPage] = None
         if self._database is not None:
@@ -191,6 +290,7 @@ class MainWindow(QMainWindow):
             placeholder_layout.addWidget(label)
             placeholder_layout.addStretch(1)
         self.pages.addWidget(self.rooms_page)
+        self.pages.addWidget(self.tasks_page)
         self.pages.addWidget(self.history_page)
         if self.library_page is not None:
             self.pages.addWidget(self.library_page)
@@ -243,7 +343,8 @@ class MainWindow(QMainWindow):
         self.pages.addWidget(
             self.settings_page if self.settings_page is not None else placeholder
         )
-        root.addWidget(self.pages, 1)
+        workspace_layout.addWidget(self.page_scroll, 1)
+        root.addWidget(workspace, 1)
 
         # 兼容既有调用点
         self.room_list = self.rooms_page.room_list
@@ -264,6 +365,7 @@ class MainWindow(QMainWindow):
 
     def _connect_signals(self) -> None:
         self.sidebar.page_selected.connect(self._navigate)
+        self.sidebar.theme_mode_requested.connect(self._on_theme_mode_requested)
         self.rooms_page.add_requested.connect(self._on_add_room)
         self.rooms_page.edit_requested.connect(self._on_edit_room)
         self.rooms_page.remove_requested.connect(self._on_remove_room)
@@ -272,6 +374,10 @@ class MainWindow(QMainWindow):
         self.rooms_page.open_dir_requested.connect(self._on_open_recordings_dir)
         self.rooms_page.auto_record_changed.connect(self._on_auto_record_toggled)
         self.rooms_page.selection_changed.connect(self._update_room_actions)
+
+        self.tasks_page.refresh_requested.connect(self._refresh_tasks)
+        self.tasks_page.open_dir_requested.connect(self._on_open_recordings_dir)
+        self.tasks_page.go_rooms_requested.connect(lambda: self._navigate(PAGE_ROOMS))
 
         self.history_page.refresh_requested.connect(self._refresh_history)
         self.history_page.open_dir_requested.connect(self._on_open_recordings_dir)
@@ -317,7 +423,9 @@ class MainWindow(QMainWindow):
     def _load_initial_rooms(self) -> None:
         for room in self._service.get_rooms():
             if room.id is not None:
-                self.room_list.add_room(room.id, room.web_rid, room.display_name)
+                self.room_list.add_room(
+                    room.id, room.web_rid, room.display_name or room.nickname
+                )
                 self.room_list.set_monitoring(
                     room.id, self._service.is_monitoring(room.id)
                 )
@@ -390,7 +498,11 @@ class MainWindow(QMainWindow):
             return
         self.sidebar.set_current(index)
         self.pages.setCurrentIndex(index)
-        if index == PAGE_HISTORY:
+        if 0 <= index < len(PAGE_TITLES):
+            self.crumb_current.setText(PAGE_TITLES[index])
+        if index == PAGE_TASKS:
+            self._refresh_tasks()
+        elif index == PAGE_HISTORY:
             self._refresh_history()
         elif index == PAGE_LIBRARY and self.library_page is not None:
             self.library_page.reload()
@@ -401,6 +513,20 @@ class MainWindow(QMainWindow):
         elif index == PAGE_SETTINGS and self.settings_page is not None:
             self.settings_page.sync_theme()
 
+    def _on_theme_mode_requested(self, mode: str) -> None:
+        try:
+            self._theme.set_mode(mode)
+        except ValueError:
+            logger.warning("忽略未知主题模式: %s", mode)
+            return
+        self._apply_theme()
+
+    def _on_refresh_clicked(self) -> None:
+        index = self.pages.currentIndex()
+        self._navigate(index)
+        self._refresh_summary()
+        self.status_label.setText("已刷新当前页面")
+
     # ------------------------------------------------------------------
     # 房间操作
     # ------------------------------------------------------------------
@@ -409,18 +535,40 @@ class MainWindow(QMainWindow):
         if dialog.exec() != AddRoomDialog.DialogCode.Accepted:
             return
         raw_web_rid, name = dialog.values()
+        QApplication.setOverrideCursor(Qt.CursorShape.WaitCursor)
         try:
-            web_rid = validate_web_rid(raw_web_rid)
-        except ValueError as e:
-            show_warning(self, "无法添加直播间", str(e))
+            profile, error = self._service.resolve_input(raw_web_rid)
+        finally:
+            QApplication.restoreOverrideCursor()
+        if profile is None:
+            show_warning(self, "无法添加直播间", error)
             return
-        room_id = self._service.add_room(web_rid, name.strip())
+        # 主页链接解析出身份资料后，先展示解析结果供用户确认；
+        # 直接输入房间号/直播间链接不额外打扰用户。
+        if is_user_profile_input(raw_web_rid) and (
+            profile.sec_uid or profile.nickname
+        ):
+            result = ResolveResultDialog(profile, self)
+            if result.exec() != ResolveResultDialog.DialogCode.Accepted:
+                return
+        room_id = self._service.add_room(
+            profile.web_rid,
+            name.strip(),
+            sec_uid=profile.sec_uid,
+            nickname=profile.nickname,
+        )
         if room_id is None:
             show_warning(
-                self, "添加失败", f"无法添加直播间 {web_rid}，可能已存在。"
+                self, "添加失败", f"无法添加直播间 {profile.web_rid}，可能已存在。"
             )
             return
-        self.status_label.setText(f"已添加直播间 {room_id}")
+        detail = f"{profile.web_rid}"
+        if profile.nickname:
+            detail += f"，{profile.nickname}"
+        detail += f"，{profile.live_state_text()}"
+        if profile.missing_fields:
+            detail += f"（未取得：{', '.join(profile.missing_fields)}）"
+        self.status_label.setText(f"已添加直播间 {room_id}：{detail}")
         self._navigate(PAGE_ROOMS)
         self._refresh_summary()
 
@@ -437,8 +585,22 @@ class MainWindow(QMainWindow):
         if dialog.exec() != RoomEditDialog.DialogCode.Accepted:
             return
         web_rid, display_name = dialog.values()
+        raw = (web_rid or "").strip()
+        if self._service.is_monitoring(room_id) and raw != room.web_rid:
+            show_warning(
+                self, "更新失败", "监控中不能修改直播间 ID，请先停止监控"
+            )
+            return
+        QApplication.setOverrideCursor(Qt.CursorShape.WaitCursor)
+        try:
+            resolved, error = self._service.resolve_web_rid(raw)
+        finally:
+            QApplication.restoreOverrideCursor()
+        if resolved is None:
+            show_warning(self, "更新失败", error)
+            return
         ok, error = self._service.update_room(
-            room_id, web_rid=web_rid, display_name=display_name
+            room_id, web_rid=resolved, display_name=display_name
         )
         if not ok:
             show_warning(self, "更新失败", error)
@@ -710,7 +872,7 @@ class MainWindow(QMainWindow):
             room = None
         if room is None:
             return str(room_id)
-        return room.display_name or room.web_rid or str(room_id)
+        return room.display_name or room.nickname or room.web_rid or str(room_id)
 
     def _on_auto_record_toggled(self, enabled: bool) -> None:
         self._auto_record = enabled
@@ -990,18 +1152,108 @@ class MainWindow(QMainWindow):
     def _refresh_summary(self) -> None:
         rooms = self._service.get_rooms()
         monitoring = 0
+        live = 0
         for room in rooms:
             if room.id is not None and self._service.is_monitoring(room.id):
                 monitoring += 1
+            state = getattr(room, "state", None)
+            if getattr(state, "last_confirmed_room_state", "") == "LIVE":
+                live += 1
         try:
             recording = len(self._recording.active_rooms())
         except Exception:  # noqa: BLE001
             recording = 0
         self.summary_label.setText(
-            f"{len(rooms)} 个直播间 · {monitoring} 监控中 · {recording} 录制中"
+            f"{len(rooms)} 个主播 · {monitoring} 监控中 · {recording} 录制中"
         )
+        self.rooms_page.set_summary(len(rooms), monitoring, live, recording)
+        self.sidebar.set_counts(monitoring, recording)
+        self.connection_pill.setText(f"{monitoring} 监控中 · {recording} 录制中")
+        self._refresh_tasks()
         if self._tray is not None:
             self._tray.set_recording_count(recording)
+
+    @staticmethod
+    def _format_bytes(size: int) -> str:
+        value = float(max(0, size))
+        for unit in ("B", "KB", "MB", "GB", "TB"):
+            if value < 1024 or unit == "TB":
+                return f"{value:.0f} {unit}" if unit == "B" else f"{value:.1f} {unit}"
+            value /= 1024
+        return f"{value:.1f} TB"
+
+    @staticmethod
+    def _format_speed(bps: float) -> str:
+        if bps <= 0:
+            return "0 B/s"
+        return f"{MainWindow._format_bytes(int(bps))}/s"
+
+    @staticmethod
+    def _format_duration(seconds: int) -> str:
+        if seconds <= 0:
+            return "00:00:00"
+        hours, remainder = divmod(int(seconds), 3600)
+        minutes, secs = divmod(remainder, 60)
+        return f"{hours:02d}:{minutes:02d}:{secs:02d}"
+
+    def _refresh_tasks(self) -> None:
+        if self._recording is None:
+            self.tasks_page.set_rows([])
+            self.tasks_page.set_summary(0, "—", "—")
+            return
+        try:
+            active = self._recording.active_rooms()
+        except Exception:  # noqa: BLE001 - 任务页刷新失败不应影响录制
+            logger.exception("读取活动录制任务失败")
+            return
+        rooms = {room.id: room for room in self._service.get_rooms()}
+        rows: list[dict] = []
+        total_bytes = 0
+        speed_total = 0.0
+        speed_count = 0
+        for room_id in active:
+            metrics = self._recording.metrics_snapshot(room_id) or {}
+            room = rooms.get(room_id)
+            segments = int(metrics.get("session_segments") or 0)
+            segment_seconds = int(metrics.get("segment_seconds") or 0)
+            session_bytes = int(metrics.get("session_bytes") or 0)
+            bps = float(metrics.get("write_speed_bps") or 0.0)
+            reconnect = metrics.get("status") == "reconnecting"
+            attempts = int(metrics.get("attempts") or 0)
+            max_attempts = int(metrics.get("max_attempts") or 0)
+            rows.append(
+                {
+                    "display_name": getattr(room, "display_name", "") or "",
+                    "web_rid": getattr(room, "web_rid", "") or "",
+                    "status": "重连中" if reconnect else "录制中",
+                    "duration": self._format_duration(
+                        segments * segment_seconds
+                    ),
+                    "session_bytes_text": self._format_bytes(session_bytes),
+                    "speed_text": "—" if reconnect else self._format_speed(bps),
+                    "health": _HEALTH_LABELS.get(
+                        str(metrics.get("health") or ""), "—"
+                    ),
+                    "attempts": (
+                        f"{attempts}/{max_attempts}" if max_attempts else "0"
+                    ),
+                    "file_path": str(metrics.get("file_path") or "—"),
+                }
+            )
+            total_bytes += session_bytes
+            if not reconnect and bps > 0:
+                speed_total += bps
+                speed_count += 1
+        self.tasks_page.set_rows(rows)
+        self.tasks_page.set_summary(
+            len(rows),
+            self._format_bytes(total_bytes),
+            self._format_speed(speed_total / speed_count) if speed_count else "—",
+        )
+
+    def _on_tasks_tick(self) -> None:
+        if self.pages.currentIndex() == PAGE_TASKS:
+            self._refresh_tasks()
 
     def _on_theme_changed(self, _effective: str) -> None:
         self._apply_theme()
@@ -1009,7 +1261,9 @@ class MainWindow(QMainWindow):
     def _apply_theme(self) -> None:
         tokens = self._theme.tokens
         self.sidebar.set_theme_tokens(tokens)
+        self.sidebar.set_theme_mode(self._theme.mode)
         self.rooms_page.set_theme_tokens(tokens)
+        self.tasks_page.set_theme_tokens(tokens)
         self.history_page.set_theme_tokens(tokens)
         if self.library_page is not None:
             self.library_page.set_theme_tokens(tokens)
@@ -1017,6 +1271,9 @@ class MainWindow(QMainWindow):
         if self.settings_page is not None:
             self.settings_page.set_theme_tokens(tokens)
             self.settings_page.sync_theme()
+        self.btn_top_refresh.setIcon(
+            icons.icon("refresh", tokens.text_secondary, 15)
+        )
         self.sidebar.set_theme_note(self._theme.effective_label())
         trace_window(self, "theme_applied", theme=self._theme.effective_label())
         QTimer.singleShot(0, lambda: self._theme.refresh_title_bar(self))

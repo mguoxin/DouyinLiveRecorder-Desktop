@@ -22,6 +22,8 @@ import urllib.error
 import urllib.request
 from typing import Optional
 
+from .proxy import ProxySettings
+
 
 class HttpErrorKind(str, enum.Enum):
     """传输层失败分类。HTTP 状态码错误不在此列。"""
@@ -119,8 +121,19 @@ class UrllibHttpClient(HttpClient):
     ``opener`` 可注入，用于离线测试；生产环境使用默认 OpenerDirector。
     """
 
-    def __init__(self, opener: Optional[urllib.request.OpenerDirector] = None) -> None:
-        self._opener = opener if opener is not None else urllib.request.build_opener()
+    def __init__(
+        self,
+        opener: Optional[urllib.request.OpenerDirector] = None,
+        *,
+        proxy: Optional[ProxySettings] = None,
+        cookie_jar: Optional[object] = None,
+    ) -> None:
+        if opener is None:
+            # 固定本次运行的代理快照（仅环境变量），并可选挂载共享 CookieJar。
+            opener = (proxy or ProxySettings.from_env()).build_opener(cookie_jar)
+        self._opener = opener
+        self.proxy = proxy
+        self.cookie_jar = cookie_jar
 
     def get(
         self,

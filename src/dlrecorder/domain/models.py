@@ -33,9 +33,24 @@ _SHORT_LINK_RE = re.compile(
     r"(?:https?://)?(?:v\.douyin\.com|v\.iesdouyin\.com)/\S+", re.IGNORECASE
 )
 _HOST_RE = re.compile(r"https?://([^/\s?#:]+)", re.IGNORECASE)
+# 抖音用户主页链接：www.douyin.com/user/<sec_uid>、
+# www.iesdouyin.com/share/user/<sec_uid>。查询参数（如 is_search=1/0）不参与识别。
+_USER_PROFILE_RE = re.compile(
+    r"(?<![A-Za-z0-9.-])(?:https?://)?(?:www\.|m\.)?(?:douyin|iesdouyin)\.com/"
+    r"(?:share/)?user/(?P<sec_uid>[A-Za-z0-9_-]{6,128})",
+    re.IGNORECASE,
+)
+_SEC_UID_QUERY_KEYS = ("sec_user_id", "sec_uid")
+_SEC_UID_RE = re.compile(r"^[A-Za-z0-9_-]{6,128}$")
 
 _RID_HINT = (
     "请使用 live.douyin.com/<数字> 或 www.douyin.com/follow/live/<数字> 形式的地址"
+)
+# 用户主页不是直播间：明确提示，避免把 sec_uid 误当房间号。
+_USER_PROFILE_ERROR = (
+    "这是抖音用户主页链接：sec_uid 不是直播间 ID。"
+    "请直接添加该链接，程序会自动解析抖音号并监控开播；"
+    "也可以使用 live.douyin.com/<数字> 形式的直播间地址"
 )
 
 
@@ -73,6 +88,52 @@ def _rid_from_douyin_url(url: str) -> Optional[str]:
     return None
 
 
+def _sec_uid_from_url(url: str) -> Optional[str]:
+    """从 reflow 等链接的查询参数中提取 sec_user_id / sec_uid。"""
+    candidate = url if "://" in url else "https://" + url
+    try:
+        parts = urlsplit(candidate)
+    except ValueError:
+        return None
+    host = (parts.hostname or "").lower()
+    if host != "douyin.com" and not host.endswith(".douyin.com"):
+        return None
+    query = parse_qs(parts.query)
+    for key in _SEC_UID_QUERY_KEYS:
+        for value in query.get(key, []):
+            if _SEC_UID_RE.fullmatch(value):
+                return value
+    return None
+
+
+def extract_user_sec_uid(value: str) -> Optional[str]:
+    """从用户主页链接或分享文案提取 sec_uid；取不到返回 None。
+
+    路径中的 ``/user/<sec_uid>`` 优先；``is_search`` 等查询参数完全不参与识别，
+    因此同一主页的 ``?is_search=1`` 与 ``?is_search=0`` 结果一致。
+    """
+    text = (value or "").strip()
+    if not text:
+        return None
+    match = _USER_PROFILE_RE.search(text)
+    if match:
+        return match.group("sec_uid")
+    # 兼容用户直接粘贴 sec_uid 的情况。
+    if _SEC_UID_RE.fullmatch(text) and text.startswith("MS4wLjAB"):
+        return text
+    # 兼容 reflow 等通过查询参数带回 sec_user_id 的链接。
+    for match in _DOUYIN_URL_RE.finditer(text):
+        sec_uid = _sec_uid_from_url(match.group(0))
+        if sec_uid:
+            return sec_uid
+    return _sec_uid_from_url(text)
+
+
+def is_user_profile_input(value: str) -> bool:
+    """判断输入是否为抖音用户主页链接（或主页 sec_uid）。"""
+    return extract_user_sec_uid(value) is not None
+
+
 def _extract_web_rid(text: str) -> str:
     """从输入中提取 web_rid；纯 ID 原样返回，无法识别时抛 ValueError。"""
     if _SHORT_LINK_RE.search(text):
@@ -89,8 +150,13 @@ def _extract_web_rid(text: str) -> str:
     param = _LIVE_RID_PARAM_RE.search(text)
     if param and "douyin.com" in text.lower():
         return param.group("rid")
+    is_profile = _USER_PROFILE_RE.search(text) is not None
     if saw_douyin_url:
+        if is_profile:
+            raise ValueError(_USER_PROFILE_ERROR)
         raise ValueError("无法从链接中识别直播间 ID：链接路径中没有有效的直播间号，" + _RID_HINT)
+    if is_profile:
+        raise ValueError(_USER_PROFILE_ERROR)
     if "://" in text:
         host_match = _HOST_RE.search(text)
         detail = f"不支持的域名 {host_match.group(1)}" if host_match else "链接格式无法识别"
@@ -131,5 +197,7 @@ class Room:
     web_rid: str = ""
     display_name: str = ""
     anchor_id: str = ""
+    # 公开主播昵称（与 sec_uid 分别持久化；昵称不是唯一身份标识）。
+    nickname: str = ""
     enabled: bool = True
     state: RoomState = field(default_factory=RoomState)

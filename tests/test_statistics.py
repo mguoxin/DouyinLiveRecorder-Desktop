@@ -132,7 +132,7 @@ def test_report_export_is_valid_json_without_secrets(stats, tmp_path: Path):
     assert path == target
     payload = json.loads(target.read_text(encoding="utf-8"))
     assert payload["overview"]["total"] == 5
-    assert payload["schema_version"] == 4
+    assert payload["schema_version"] == 5
     assert payload["resources"]["rss_mb"] == 42.5
     assert "storage" in payload and "failure_reasons" in payload
     assert not (target.parent / (target.name + ".part")).exists()

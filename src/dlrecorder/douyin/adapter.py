@@ -47,6 +47,27 @@ class DouyinParseAdapter(DouyinParser):
             raise AttributeError(name)
         return getattr(source, name)
 
+    def resolve_user_profile(self, value: str) -> str:
+        """显式委托：基类已有同名方法后，``__getattr__`` 不会再兜底转发。"""
+        return self._source.resolve_user_profile(value)
+
+    def resolve_user_profile_detail(self, value: str):
+        """委托给支持详情解析的数据源；旧解析器回退为仅有抖音号的快照。"""
+        from ..domain.models import extract_user_sec_uid
+        from .profile import UserProfile
+
+        resolver = getattr(self._source, "resolve_user_profile_detail", None)
+        if resolver is not None:
+            return resolver(value)
+        web_rid = self._source.resolve_user_profile(value)
+        return UserProfile(
+            sec_uid=extract_user_sec_uid(value) or "",
+            web_rid=web_rid,
+            unique_id=web_rid,
+            live_url=f"https://live.douyin.com/{web_rid}",
+            source="legacy_resolver",
+        )
+
     def fetch_and_parse(self, web_rid: str) -> tuple[ParseResult, Optional[int]]:
         detail = self.fetch_and_parse_detail(web_rid)
         return detail.result, detail.status

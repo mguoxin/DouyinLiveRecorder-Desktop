@@ -19,9 +19,10 @@ from ..domain.archive_rules import (
     validate_template,
 )
 from ..infrastructure.config import AppConfig
-from ..infrastructure.credential_store import CredentialStore
+from ..infrastructure.credential_store import CredentialStatus, CredentialStore
 from ..infrastructure.db import Database
 from ..infrastructure.ffmpeg import find_local_ffmpeg
+from ..infrastructure.proxy import ProxySettings
 
 logger = logging.getLogger(__name__)
 
@@ -348,10 +349,27 @@ class SettingsService:
         self._credentials.clear_cookie()
 
     def cookie_status(self) -> str:
-        return self._credentials.describe()
+        return self._credentials.status().message
+
+    def cookie_state(self) -> CredentialStatus:
+        """返回实际可用状态（未配置/加载成功/读取失败/解密失败）。"""
+        return self._credentials.status()
 
     def has_cookie(self) -> bool:
         return self._credentials.has_cookie()
+
+    @property
+    def data_dir(self) -> Path:
+        return self._config.data_dir
+
+    def data_dir_description(self) -> str:
+        """展示数据目录及其来源，帮助用户固定重启后的路径。"""
+        source = self._config.base_dir_source or "未记录"
+        return f"{self._config.data_dir}（来源：{source}）"
+
+    def proxy_status(self) -> str:
+        """展示代理来源；不含认证密码，并明确不支持系统代理。"""
+        return ProxySettings.from_env().describe()
 
     def backup_database(self, dest: Path) -> Path:
         """创建一致性备份；任何失败都会抛出异常，由调用方提示用户。"""

@@ -99,7 +99,7 @@ def test_v2_database_upgrades_to_v3_and_preserves_data(tmp_path: Path) -> None:
     db = Database(path)
     try:
         conn = db._get_conn()
-        assert conn.execute("SELECT MAX(version) FROM schema_version").fetchone()[0] == 4
+        assert conn.execute("SELECT MAX(version) FROM schema_version").fetchone()[0] == 5
         assert conn.execute("SELECT COUNT(*) FROM recordings").fetchone()[0] == 2
         assert conn.execute("SELECT COUNT(*) FROM rooms").fetchone()[0] == 1
         assert conn.execute("SELECT COUNT(*) FROM settings").fetchone()[0] == 1
@@ -190,13 +190,13 @@ def test_reopening_v3_database_creates_no_backup(tmp_path: Path) -> None:
     first = Database(path)
     first.close()
     backups_after_upgrade = list((tmp_path / "migration_backups").glob("*.db"))
-    assert len(backups_after_upgrade) == 2
+    assert len(backups_after_upgrade) == 3
 
     second = Database(path)
     try:
         assert second._get_conn().execute(
             "SELECT MAX(version) FROM schema_version"
-        ).fetchone()[0] == 4
+        ).fetchone()[0] == 5
     finally:
         second.close()
     assert list((tmp_path / "migration_backups").glob("*.db")) == backups_after_upgrade
@@ -371,7 +371,7 @@ def test_v3_database_upgrades_to_v4_and_preserves_data(tmp_path: Path) -> None:
     db = Database(path)
     try:
         conn = db._get_conn()
-        assert conn.execute("SELECT MAX(version) FROM schema_version").fetchone()[0] == 4
+        assert conn.execute("SELECT MAX(version) FROM schema_version").fetchone()[0] == 5
         assert conn.execute("SELECT COUNT(*) FROM recordings").fetchone()[0] == 2
         assert conn.execute("SELECT COUNT(*) FROM rooms").fetchone()[0] == 1
         first = conn.execute("SELECT * FROM recordings WHERE id=100").fetchone()

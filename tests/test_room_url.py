@@ -110,5 +110,5 @@ def test_plain_id_and_invalid_id_are_unchanged():
 
 
 def test_user_page_is_not_mistaken_for_live():
-    with pytest.raises(ValueError, match="链接路径中没有有效的直播间号"):
+    with pytest.raises(ValueError, match="sec_uid 不是直播间 ID"):
         validate_web_rid("https://www.douyin.com/user/MS4wLjABAAAA123")

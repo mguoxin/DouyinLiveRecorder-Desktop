@@ -16,9 +16,19 @@ from typing import Optional
 from PySide6.QtCore import QObject, Signal
 
 from ..core.task_manager import MonitorWorker, WorkerShutdownReport, snapshot_state
-from ..domain.models import Room, validate_display_name, validate_web_rid
-from ..domain.states import ParseResult
+from ..domain.models import (
+    Room,
+    extract_user_sec_uid,
+    is_user_profile_input,
+    validate_display_name,
+    validate_web_rid,
+)
 from ..douyin.parser import DouyinParser
+from ..douyin.profile import (
+    UserProfile,
+    construct_live_url,
+    describe_kind,
+)
 from ..infrastructure.db import Database
 
 logger = logging.getLogger(__name__)
@@ -51,6 +61,7 @@ class MonitorService(QObject):
         self._worker = MonitorWorker(self)
         # 连接核心信号转发
         self._worker.room_state_updated.connect(self.room_state_updated)
+        self._worker.room_meta_updated.connect(self._on_room_meta_updated)
         self._worker.task_error.connect(self.task_error)
         self._worker.task_stopped.connect(self.task_stopped)
         self._worker.start()
@@ -78,26 +89,177 @@ class MonitorService(QObject):
     def get_room(self, room_id: int) -> Optional[Room]:
         return self._rooms.get(room_id)
 
-    def add_room(self, web_rid: str, display_name: str = "") -> Optional[int]:
-        """添加房间并持久化。返回 room_id，失败返回 None。"""
+    def resolve_input(self, value: str) -> tuple[Optional[UserProfile], str]:
+        """把用户输入解析为公开资料快照，返回 ``(profile, 错误信息)``。
+
+        - 直播间 ID / 直播间链接：直接返回只含 ``web_rid`` 的快照（不联网）；
+        - 用户主页链接：匿名优先解析昵称/抖音号/room_id/直播状态；
+        - 未取得可监控抖音号时返回可读原因，**不会**把未开播或风控判定为链接无效。
+        """
+        text = (value or "").strip()
+        if not text:
+            return None, "直播间 ID 不能为空"
         try:
-            rid = validate_web_rid(web_rid)
+            rid = validate_web_rid(text)
+        except ValueError as room_error:
+            if not is_user_profile_input(text):
+                return None, str(room_error)
+        else:
+            return (
+                UserProfile(
+                    sec_uid="",
+                    unique_id=rid,
+                    web_rid=rid,
+                    live_url=construct_live_url(rid),
+                ),
+                "",
+            )
+        resolver = getattr(self._parser, "resolve_user_profile_detail", None)
+        if resolver is None:
+            # 旧解析器只提供 resolve_user_profile：构造最小快照保持兼容。
+            legacy = getattr(self._parser, "resolve_user_profile", None)
+            if legacy is None:
+                return None, "当前解析器不支持用户主页解析"
+            try:
+                unique_id = legacy(text)
+            except NotImplementedError:
+                return None, "当前解析器不支持用户主页解析"
+            except ValueError as e:
+                return None, str(e)
+            except Exception as e:  # noqa: BLE001
+                logger.exception("用户主页解析失败")
+                return None, f"用户主页解析失败：{e}"
+            try:
+                rid = validate_web_rid(unique_id)
+            except ValueError:
+                return None, f"用户主页解析失败：抖音号格式异常（{unique_id!r}）"
+            return (
+                UserProfile(
+                    sec_uid=extract_user_sec_uid(text) or "",
+                    unique_id=rid,
+                    web_rid=rid,
+                    live_url=construct_live_url(rid),
+                    source="legacy_resolver",
+                ),
+                "",
+            )
+        try:
+            profile = resolver(text)
+        except NotImplementedError:
+            return None, "当前解析器不支持用户主页解析"
+        except ValueError as e:
+            return None, str(e)
+        except Exception as e:  # noqa: BLE001 - 解析失败不应中断界面
+            logger.exception("用户主页解析失败")
+            return None, f"用户主页解析失败：{e}"
+        if not profile.web_rid:
+            reason = describe_kind(profile.kind)
+            return None, (
+                "已识别主播主页（昵称={}，sec_uid={}），但未能取得可监控的抖音号"
+                "（unique_id/short_id）。原因：{}。"
+                "主播未开播不代表主页无效；可稍后重试，"
+                "或在设置中配置 Cookie 作为可选增强。".format(
+                    profile.nickname or "未取得",
+                    profile.sec_uid,
+                    reason,
+                )
+            )
+        return profile, ""
+
+    def resolve_web_rid(self, value: str) -> tuple[Optional[str], str]:
+        """把用户输入解析为直播间标识，返回 ``(web_rid, 错误信息)``。
+
+        用户主页会先解析为抖音号（unique_id / short_id），绝不把 sec_uid 当房间号。
+        """
+        profile, error = self.resolve_input(value)
+        if profile is None:
+            return None, error
+        return profile.web_rid, ""
+
+    def add_room(
+        self,
+        web_rid: str,
+        display_name: str = "",
+        *,
+        sec_uid: str = "",
+        nickname: str = "",
+    ) -> Optional[int]:
+        """添加房间并持久化。返回 room_id，失败返回 None。
+
+        ``sec_uid`` 与 ``nickname`` 独立保存；显示名称未填写时使用公开昵称，
+        昵称也未取得时使用带标记的备用名称（不会猜测昵称）。
+        """
+        rid = (web_rid or "").strip()
+        if is_user_profile_input(rid):
+            profile, error = self.resolve_input(rid)
+            if profile is None:
+                logger.warning("添加房间参数非法: %s", error)
+                return None
+            rid = profile.web_rid
+            sec_uid = sec_uid or profile.sec_uid
+            nickname = nickname or profile.nickname
+        try:
+            rid = validate_web_rid(rid)
             name = validate_display_name(display_name)
+            if not name:
+                fallback = nickname or (
+                    f"未识别昵称_{sec_uid[-6:]}" if sec_uid else ""
+                )
+                name = validate_display_name(fallback)
+            nickname = validate_display_name(nickname)
         except ValueError as e:
             logger.warning("添加房间参数非法: %s", e)
             return None
         try:
-            room_id = self._db.add_room(rid, name)
+            room_id = self._db.add_room(rid, name, anchor_id=sec_uid, nickname=nickname)
         except sqlite3.IntegrityError:
             logger.warning("添加房间失败：直播间 ID 已存在 web_rid=%s", rid)
             return None
         except Exception as e:  # noqa: BLE001
             logger.exception("添加房间失败")
             return None
-        room = Room(id=room_id, web_rid=rid, display_name=name)
+        room = Room(
+            id=room_id,
+            web_rid=rid,
+            display_name=name,
+            anchor_id=sec_uid,
+            nickname=nickname,
+        )
         self._rooms[room_id] = room
         self.room_added.emit(room_id, rid, name)
         return room_id
+
+    def _on_room_meta_updated(self, room_id: int, anchor_name: str) -> None:
+        """直播接口返回新昵称时更新持久化昵称（不覆盖用户自定义显示名称）。"""
+        name = (anchor_name or "").strip()
+        room = self._rooms.get(room_id)
+        if not name or room is None or room.nickname == name:
+            return
+        old_nickname = room.nickname
+        new_display = room.display_name
+        if (
+            not new_display
+            or new_display == old_nickname
+            or new_display.startswith("未识别昵称_")
+        ):
+            # 显示名称为空、仍是旧昵称或仍是自动备用名称时同步为新昵称；
+            # 用户自定义名称保持不变。
+            new_display = name
+        try:
+            self._db.update_room(
+                room_id,
+                display_name=new_display if new_display != room.display_name else None,
+                nickname=name,
+            )
+        except Exception:  # noqa: BLE001 - 昵称更新失败不影响监控
+            logger.exception("更新主播昵称失败 room_id=%s", room_id)
+            return
+        room.nickname = name
+        room.display_name = new_display
+        logger.info(
+            "主播昵称已更新 room_id=%s 旧=%s 新=%s", room_id, old_nickname or "-", name
+        )
+        self.room_updated.emit(room_id, room.web_rid, new_display)
 
     def update_room(
         self,
@@ -113,8 +275,17 @@ class MonitorService(QObject):
         room = self._rooms.get(room_id)
         if room is None:
             return False, "房间不存在"
+        new_rid = room.web_rid
+        if web_rid is not None:
+            raw = (web_rid or "").strip()
+            if not raw:
+                return False, "直播间 ID 不能为空"
+            if self.is_monitoring(room_id) and raw != room.web_rid:
+                return False, "监控中不能修改直播间 ID，请先停止监控"
+            new_rid, error = self.resolve_web_rid(raw)
+            if new_rid is None:
+                return False, error
         try:
-            new_rid = validate_web_rid(web_rid) if web_rid is not None else room.web_rid
             new_name = (
                 validate_display_name(display_name)
                 if display_name is not None

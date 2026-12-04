@@ -1,78 +1,51 @@
-"""从应用内绘制的品牌图标生成 Windows 多尺寸 .ico（构建期使用）。
-
-图标图形完全复用 ``dlrecorder.presentation.icons._logo_pixmap``，
-不引入新的视觉设计；输出 ``build/assets/app.ico``。
+"""生成 Windows 图标资源（无需 Pillow）。
 
 用法（项目根目录）：
     .venv\\Scripts\\python.exe build\\make_icon.py
+
+产物：
+    build/assets/app.ico            多尺寸 ICO（16/24/32/48/64/128/256）
+    build/assets/app-256.png        文档与商店素材用 PNG
+    build/assets/icon-preview.png   各尺寸拼版预览
 """
 from __future__ import annotations
 
-import os
-import struct
 import sys
 from pathlib import Path
-
-os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT / "src"))
 
-from PySide6.QtCore import QBuffer, QByteArray, QIODevice, Qt  # noqa: E402
-from PySide6.QtGui import QGuiApplication, QImage  # noqa: E402
+from PySide6.QtCore import Qt  # noqa: E402
+from PySide6.QtGui import QColor, QPainter, QPixmap  # noqa: E402
+from PySide6.QtWidgets import QApplication  # noqa: E402
 
-from dlrecorder.presentation.icons import _logo_pixmap  # noqa: E402
-
-SIZES = (16, 20, 24, 32, 40, 48, 64, 96, 128, 256)
-SUPERSAMPLE = 4
-OUT = ROOT / "build" / "assets" / "app.ico"
-
-
-def render_png(size: int) -> bytes:
-    """以 4 倍超采样绘制后缩放，保证小尺寸边缘清晰。"""
-    big = _logo_pixmap(size, SUPERSAMPLE).toImage()
-    image: QImage = big.scaled(
-        size,
-        size,
-        Qt.AspectRatioMode.IgnoreAspectRatio,
-        Qt.TransformationMode.SmoothTransformation,
-    )
-    buffer = QBuffer()
-    buffer.open(QIODevice.OpenModeFlag.WriteOnly)
-    image.save(buffer, "PNG")
-    data = bytes(QByteArray(buffer.data()))
-    buffer.close()
-    return data
-
-
-def build_ico(entries: list[tuple[int, bytes]]) -> bytes:
-    header = struct.pack("<HHH", 0, 1, len(entries))
-    offset = 6 + 16 * len(entries)
-    directory = b""
-    payload = b""
-    for size, data in entries:
-        directory += struct.pack(
-            "<BBBBHHII",
-            0 if size >= 256 else size,
-            0 if size >= 256 else size,
-            0,
-            0,
-            1,
-            32,
-            len(data),
-            offset,
-        )
-        offset += len(data)
-        payload += data
-    return header + directory + payload
+from dlrecorder.presentation import icons  # noqa: E402
 
 
 def main() -> int:
-    app = QGuiApplication.instance() or QGuiApplication([])  # noqa: F841
-    entries = [(size, render_png(size)) for size in SIZES]
-    OUT.parent.mkdir(parents=True, exist_ok=True)
-    OUT.write_bytes(build_ico(entries))
-    print(f"wrote {OUT} ({OUT.stat().st_size} bytes), sizes={SIZES}")
+    app = QApplication.instance() or QApplication([])
+    assets = ROOT / "build" / "assets"
+    icons.export_ico(assets / "app.ico")
+    icons.logo_pixmap(256).save(str(assets / "app-256.png"), "PNG")
+
+    sizes = (16, 24, 32, 48, 64, 128, 256)
+    gap = 16
+    width = sum(sizes) + gap * (len(sizes) + 1)
+    height = 256 + gap * 2
+    sheet = QPixmap(width, height)
+    sheet.fill(QColor("#101827"))
+    painter = QPainter(sheet)
+    painter.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform, True)
+    x = gap
+    for size in sizes:
+        pixmap = icons.logo_pixmap(size)
+        painter.drawPixmap(x, (height - size) // 2, pixmap)
+        x += size + gap
+    painter.end()
+    sheet.save(str(assets / "icon-preview.png"), "PNG")
+    del app
+    print("图标已生成:", assets / "app.ico")
     return 0
 
 

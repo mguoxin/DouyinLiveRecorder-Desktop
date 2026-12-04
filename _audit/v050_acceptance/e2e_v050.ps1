@@ -1,10 +1,10 @@
 ﻿$ErrorActionPreference = 'Continue'
 $root = Join-Path $env:TEMP 'dlr_v050_accept'
-$dist = 'C:\Users\kglpl\Desktop\DouyinLiveRecorder-Desktop\dist_v050\DouyinLiveRecorder'
+$dist = 'C:\Users\kglpl\Desktop\DouyinLiveRecorder\04-Archives\Runtimes\v0.5.0'
 $base = Join-Path $root 'e2e'
-$ffmpeg = 'C:\Users\kglpl\Desktop\DouyinLiveRecorder-Desktop\tools\ffmpeg\bin\ffmpeg.exe'
-$python = 'C:\Users\kglpl\Desktop\DouyinLiveRecorder-Desktop\.venv\Scripts\python.exe'
-$src = 'C:\Users\kglpl\Desktop\DouyinLiveRecorder-Desktop\src'
+$ffmpeg = 'C:\Users\kglpl\Desktop\DouyinLiveRecorder\01-Project\DouyinLiveRecorder-Desktop\tools\ffmpeg\bin\ffmpeg.exe'
+$python = 'C:\Users\kglpl\Desktop\DouyinLiveRecorder\01-Project\DouyinLiveRecorder-Desktop\.venv\Scripts\python.exe'
+$src = 'C:\Users\kglpl\Desktop\DouyinLiveRecorder\01-Project\DouyinLiveRecorder-Desktop\src'
 if (Test-Path $base) { Remove-Item $base -Recurse -Force }
 New-Item -ItemType Directory -Path $base -Force | Out-Null
 

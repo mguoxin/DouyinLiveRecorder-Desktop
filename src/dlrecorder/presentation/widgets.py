@@ -49,7 +49,11 @@ from ..application.settings_service import (
     AppSettings,
     SettingsService,
 )
-from ..domain.models import validate_display_name, validate_web_rid
+from ..domain.models import (
+    is_user_profile_input,
+    validate_display_name,
+    validate_web_rid,
+)
 from ..infrastructure.ffmpeg import probe_ffmpeg
 from ..infrastructure.redaction import RedactingFormatter
 from . import icons
@@ -66,20 +70,20 @@ from .theme import (
 logger = logging.getLogger(__name__)
 
 
-COLUMNS = ("ID", "直播间 ID", "名称", "直播状态", "最近解析", "监控", "录制")
+COLUMNS = ("ID", "房间号", "主播名称", "直播状态", "最近解析", "监控", "录制")
 
 _ROOM_STATE_LABELS = {
     "LIVE": "直播中",
-    "OFFLINE_CONFIRMED": "未开播",
-    "OFFLINE": "未开播",
+    "OFFLINE_CONFIRMED": "等待开播",
+    "OFFLINE": "等待开播",
     "UNKNOWN": "未知",
 }
 _PARSE_LABELS = {
-    "SUCCESS": "正常",
-    "FAILED": "失败",
-    "RISK_CONTROL": "风控验证",
+    "SUCCESS": "解析正常",
+    "FAILED": "解析失败",
+    "RISK_CONTROL": "风控限制",
     "TIMEOUT": "超时",
-    "OFFLINE": "未开播",
+    "OFFLINE": "等待开播",
 }
 
 
@@ -227,6 +231,63 @@ def choose_directory(
 _RECORD_STATE_ROLE = int(Qt.ItemDataRole.UserRole) + 11
 _RECORD_ATTEMPT_ROLE = int(Qt.ItemDataRole.UserRole) + 12
 _RECORD_MAX_ATTEMPT_ROLE = int(Qt.ItemDataRole.UserRole) + 13
+_LIVE_STATE_ROLE = int(Qt.ItemDataRole.UserRole) + 14
+
+
+class _LiveStateDelegate(QStyledItemDelegate):
+    """直播状态胶囊：颜色 + 文案双重表达，避免仅靠颜色区分。"""
+
+    def __init__(self, parent=None) -> None:
+        super().__init__(parent)
+        self._tokens: ThemeTokens = LIGHT
+
+    def set_theme_tokens(self, tokens: ThemeTokens) -> None:
+        self._tokens = tokens
+
+    def paint(self, painter: QPainter, option, index) -> None:  # type: ignore[override]
+        tokens = self._tokens
+        painter.save()
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
+        rect = option.rect
+        if option.state & QStyle.StateFlag.State_Selected:
+            background = QColor(tokens.selection)
+        elif option.state & QStyle.StateFlag.State_MouseOver:
+            background = QColor(tokens.hover)
+        else:
+            background = QColor(tokens.surface)
+        painter.fillRect(rect, background)
+        painter.setPen(QPen(QColor(tokens.border), 1))
+        painter.drawLine(rect.bottomLeft(), rect.bottomRight())
+
+        raw = str(index.data(_LIVE_STATE_ROLE) or "UNKNOWN")
+        if raw == "LIVE":
+            label, foreground, soft = "直播中", tokens.success, tokens.success_soft
+        elif raw in ("OFFLINE_CONFIRMED", "OFFLINE"):
+            label, foreground, soft = "等待开播", tokens.warning, tokens.warning_soft
+        else:
+            label, foreground, soft = "状态未知", tokens.text_secondary, tokens.surface_alt
+
+        metrics = option.fontMetrics
+        width = metrics.horizontalAdvance(label) + 26
+        height = 22
+        pill = QRectF(
+            rect.left() + 10,
+            rect.center().y() - height / 2 + 0.5,
+            width,
+            height,
+        )
+        painter.setPen(Qt.PenStyle.NoPen)
+        painter.setBrush(QColor(soft))
+        painter.drawRoundedRect(pill, height / 2, height / 2)
+        painter.setBrush(QColor(foreground))
+        painter.drawEllipse(QPointF(pill.left() + 10, pill.center().y()), 3.0, 3.0)
+        painter.setPen(QColor(foreground))
+        painter.drawText(
+            QRectF(pill.left() + 18, pill.top(), pill.width() - 22, pill.height()),
+            int(Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignLeft),
+            label,
+        )
+        painter.restore()
 
 
 class _StatusPillDelegate(QStyledItemDelegate):
@@ -332,9 +393,10 @@ class RoomListWidget(QTableWidget):
         self.setShowGrid(False)
         self.setWordWrap(False)
         self.verticalHeader().setVisible(False)
-        self.verticalHeader().setDefaultSectionSize(44)
+        self.verticalHeader().setDefaultSectionSize(54)
         self.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
         self.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
+        self.horizontalHeader().setFixedHeight(38)
 
         header = self.horizontalHeader()
         header.setHighlightSections(False)
@@ -360,15 +422,39 @@ class RoomListWidget(QTableWidget):
 
         self._monitor_delegate = _StatusPillDelegate("monitor", self)
         self._record_delegate = _StatusPillDelegate("record", self)
+        self._live_delegate = _LiveStateDelegate(self)
+        self.setItemDelegateForColumn(3, self._live_delegate)
         self.setItemDelegateForColumn(5, self._monitor_delegate)
         self.setItemDelegateForColumn(6, self._record_delegate)
 
+        self._tokens: ThemeTokens = LIGHT
         self._room_rows: dict[int, int] = {}  # room_id -> row index
 
     def set_theme_tokens(self, tokens: ThemeTokens) -> None:
+        self._tokens = tokens
         self._monitor_delegate.set_theme_tokens(tokens)
         self._record_delegate.set_theme_tokens(tokens)
+        self._live_delegate.set_theme_tokens(tokens)
+        for row in range(self.rowCount()):
+            self._style_row(row)
         self.viewport().update()
+
+    def _style_row(self, row: int) -> None:
+        """按主题刷新行内文字颜色与字重（不改变用于逻辑/测试的文本）。"""
+        tokens = self._tokens
+        bold = QFont(self.font())
+        bold.setBold(True)
+        for column in range(self.columnCount()):
+            item = self.item(row, column)
+            if item is None:
+                continue
+            if column == 2:
+                item.setFont(bold)
+                item.setForeground(QColor(tokens.text))
+            elif column == 3:
+                item.setForeground(QColor(tokens.text_secondary))
+            else:
+                item.setForeground(QColor(tokens.text_secondary))
 
     def add_room(self, room_id: int, web_rid: str, display_name: str) -> None:
         if room_id in self._room_rows:
@@ -385,6 +471,7 @@ class RoomListWidget(QTableWidget):
         self.setItem(row, 6, QTableWidgetItem("否"))
         self.item(row, 0).setToolTip("内部房间 ID")
         self.item(row, 1).setToolTip(web_rid)
+        self._style_row(row)
 
     def update_room(self, room_id: int, web_rid: str, display_name: str) -> None:
         row = self._room_rows.get(room_id)
@@ -393,6 +480,7 @@ class RoomListWidget(QTableWidget):
         self.item(row, 1).setText(web_rid)
         self.item(row, 1).setToolTip(web_rid)
         self.item(row, 2).setText(display_name or "(未命名)")
+        self._style_row(row)
 
     def remove_room(self, room_id: int) -> None:
         row = self._room_rows.pop(room_id, None)
@@ -413,11 +501,12 @@ class RoomListWidget(QTableWidget):
         confirmed_item.setText(
             _ROOM_STATE_LABELS.get(confirmed_raw, confirmed_raw or "未知")
         )
+        confirmed_item.setData(_LIVE_STATE_ROLE, confirmed_raw)
         confirmed_item.setToolTip(confirmed_raw)
 
         parse_item = self.item(row, 4)
         if parse_raw == "RISK_CONTROL":
-            parse_item.setText("风控验证")
+            parse_item.setText("风控限制")
             parse_item.setToolTip(
                 "抖音返回安全验证页面，暂时无法获取直播状态；监控会按间隔自动重试。"
                 "可先在浏览器中打开抖音完成验证，稍后恢复。"
@@ -510,7 +599,9 @@ class RoomListWidget(QTableWidget):
 # 日志
 # ---------------------------------------------------------------------------
 class LogWidget(QPlainTextEdit):
-    """日志展示区，限制最大行数并按级别着色。"""
+    """日志展示区，限制最大行数并按级别着色，支持按级别过滤与复制错误。"""
+
+    stats_changed = Signal()
 
     def __init__(self, max_blocks: int = 500, parent=None) -> None:
         super().__init__(parent)
@@ -522,11 +613,43 @@ class LogWidget(QPlainTextEdit):
         font.setFamily("Cascadia Mono")
         font.setStyleHint(QFont.StyleHint.Monospace)
         self.setFont(font)
-        self._messages: deque[tuple[Optional[int], str]] = deque(maxlen=max_blocks)
+        self._messages: deque[tuple[Optional[int], str]] = deque()
+        self._level_counts = [0, 0, 0]  # 普通 / 警告 / 错误
         self._tokens: ThemeTokens = LIGHT
+        self._filter_level = 0
+        self._max_blocks = max_blocks
 
     def set_theme_tokens(self, tokens: ThemeTokens) -> None:
         self._tokens = tokens
+        self._rerender()
+
+    @staticmethod
+    def _rank(levelno: Optional[int], message: str) -> int:
+        if levelno is not None:
+            if levelno >= logging.ERROR:
+                return 3
+            if levelno >= logging.WARNING:
+                return 2
+            return 0
+        upper = message.upper()
+        if "CRITICAL" in upper or "ERROR" in upper:
+            return 3
+        if "WARNING" in upper or " WARN " in upper:
+            return 2
+        return 0
+
+    def counts(self) -> tuple[int, int, int]:
+        return tuple(self._level_counts)  # type: ignore[return-value]
+
+    def error_text(self) -> str:
+        return "\n".join(
+            message
+            for levelno, message in self._messages
+            if self._rank(levelno, message) >= 3
+        )
+
+    def set_level_filter(self, level: int) -> None:
+        self._filter_level = int(level)
         self._rerender()
 
     def append_log(self, levelno_or_message, message: Optional[str] = None) -> None:
@@ -537,24 +660,26 @@ class LogWidget(QPlainTextEdit):
         else:
             levelno = int(levelno_or_message)
             text = message
+        if len(self._messages) >= self._max_blocks:
+            old_level, old_text = self._messages.popleft()
+            self._level_counts[self._rank(old_level, old_text)] -= 1
         self._messages.append((levelno, text))
-        self._append_rendered(levelno, text)
+        self._level_counts[self._rank(levelno, text)] += 1
+        if self._rank(levelno, text) >= self._filter_level:
+            self._append_rendered(levelno, text)
+        self.stats_changed.emit()
 
     def clear_log(self) -> None:
         self._messages.clear()
+        self._level_counts = [0, 0, 0]
         self.clear()
+        self.stats_changed.emit()
 
     def _level_color(self, levelno: Optional[int], message: str) -> str:
-        if levelno is not None:
-            if levelno >= logging.ERROR:
-                return self._tokens.danger
-            if levelno >= logging.WARNING:
-                return self._tokens.warning
-            return self._tokens.text_secondary
-        upper = message.upper()
-        if "CRITICAL" in upper or "ERROR" in upper:
+        rank = self._rank(levelno, message)
+        if rank >= 3:
             return self._tokens.danger
-        if "WARNING" in upper or " WARN " in upper:
+        if rank >= 2:
             return self._tokens.warning
         return self._tokens.text_secondary
 
@@ -566,7 +691,8 @@ class LogWidget(QPlainTextEdit):
     def _rerender(self) -> None:
         self.clear()
         for levelno, message in self._messages:
-            self._append_rendered(levelno, message)
+            if self._rank(levelno, message) >= self._filter_level:
+                self._append_rendered(levelno, message)
 
 
 class QtLogBridge(QObject):  # type: ignore[name-defined]
@@ -661,6 +787,38 @@ def _format_time(value: object) -> str:
     return parsed.astimezone().strftime("%Y-%m-%d %H:%M:%S")
 
 
+def _format_duration(started: object, ended: object) -> str:
+    """把开始/结束时间换算为可读时长；缺失时显示占位符。"""
+    start_text = str(started or "").strip()
+    end_text = str(ended or "").strip()
+    if not start_text or not end_text:
+        return "—"
+    try:
+        start = datetime.strptime(start_text, "%Y-%m-%dT%H:%M:%SZ")
+        end = datetime.strptime(end_text, "%Y-%m-%dT%H:%M:%SZ")
+    except ValueError:
+        return "—"
+    total = int((end - start).total_seconds())
+    if total <= 0:
+        return "—"
+    hours, remainder = divmod(total, 3600)
+    minutes, seconds = divmod(remainder, 60)
+    if hours:
+        return f"{hours} 小时 {minutes:02d} 分"
+    if minutes:
+        return f"{minutes} 分 {seconds:02d} 秒"
+    return f"{seconds} 秒"
+
+
+def _end_time_with_duration(record: dict) -> str:
+    """结束时间单元格附带推算时长，避免增加列破坏既有列序。"""
+    ended = _format_time(record.get("ended_at"))
+    duration = _format_duration(record.get("started_at"), record.get("ended_at"))
+    if duration == "—":
+        return ended
+    return f"{ended}（{duration}）"
+
+
 def populate_history_table(table: QTableWidget, recordings: list[dict]) -> None:
     """填充只读历史表格（列顺序与测试契约一致）。"""
     table.setRowCount(len(recordings))
@@ -672,7 +830,7 @@ def populate_history_table(table: QTableWidget, recordings: list[dict]) -> None:
             str(record.get("id", "")),
             room_text,
             _format_time(record.get("started_at")),
-            _format_time(record.get("ended_at")),
+            _end_time_with_duration(record),
             status_label(record.get("status", "")),
             _format_size(record.get("file_size")),
             str(record.get("file_path") or ""),
@@ -746,42 +904,56 @@ class RecordingHistoryDialog(ThemedDialog):
 # 房间编辑 / 添加
 # ---------------------------------------------------------------------------
 class AddRoomDialog(ThemedDialog):
-    """单对话框完成添加直播间，替代连续两次输入框。"""
+    """添加主播：粘贴链接或房间号，实时提示识别类型并做本地校验。"""
 
     def __init__(self, parent=None) -> None:
         super().__init__(parent)
-        self.setWindowTitle("添加直播间")
-        self.setMinimumWidth(480)
+        self.setWindowTitle("添加主播")
+        self.setMinimumWidth(540)
 
-        title = QLabel("添加直播间")
-        title.setObjectName("PageTitle")
-        subtitle = QLabel("粘贴抖音直播间链接或直接输入房间号，例如 123456789。")
-        subtitle.setObjectName("PageSubtitle")
-        subtitle.setWordWrap(True)
+        header = QHBoxLayout()
+        header.setSpacing(12)
+        logo = QLabel()
+        logo.setPixmap(icons.logo_pixmap(38))
+        logo.setFixedSize(38, 38)
+        header.addWidget(logo)
+        header_text = QVBoxLayout()
+        header_text.setSpacing(2)
+        title = QLabel("添加主播")
+        title.setObjectName("DialogTitle")
+        lead = QLabel("支持直播间链接、主播主页链接或直接输入房间号。")
+        lead.setObjectName("DialogLead")
+        header_text.addWidget(title)
+        header_text.addWidget(lead)
+        header.addLayout(header_text, 1)
 
         self.web_rid_edit = QLineEdit()
         self.web_rid_edit.setPlaceholderText(
-            "https://live.douyin.com/123456789 或 123456789"
+            "https://live.douyin.com/123456789 或 "
+            "https://www.douyin.com/user/..."
         )
         self.web_rid_edit.setClearButtonEnabled(True)
         self.name_edit = QLineEdit()
         self.name_edit.setPlaceholderText("可选，用于在列表中区分主播")
         self.name_edit.setClearButtonEnabled(True)
 
+        source_label = QLabel("直播间 / 主页链接或房间号")
+        source_label.setObjectName("FieldLabel")
+        name_label = QLabel("显示名称")
+        name_label.setObjectName("FieldLabel")
+
+        self.type_hint = QLabel("")
+        self.type_hint.setObjectName("Muted")
+        self.type_hint.setWordWrap(True)
+
         self.error_label = QLabel("")
         self.error_label.setObjectName("ErrorLabel")
         self.error_label.setWordWrap(True)
         self.error_label.hide()
 
-        form = QFormLayout()
-        form.setSpacing(10)
-        form.setFieldGrowthPolicy(QFormLayout.FieldGrowthPolicy.AllNonFixedFieldsGrow)
-        form.addRow("直播间链接或 ID", self.web_rid_edit)
-        form.addRow("显示名称", self.name_edit)
-        form.addRow(self.error_label)
-
         hint = QLabel(
-            "短链接（v.douyin.com）请先在浏览器中打开，再复制展开后的直播间链接。"
+            "用户主页链接会在提交后匿名解析昵称与房间号；短链接（v.douyin.com）"
+            "请先在浏览器中展开后再粘贴。未开播不代表主页无效。"
         )
         hint.setObjectName("Muted")
         hint.setWordWrap(True)
@@ -793,25 +965,71 @@ class AddRoomDialog(ThemedDialog):
         localize_dialog_buttons(buttons)
         ok_button = buttons.button(QDialogButtonBox.StandardButton.Ok)
         if ok_button is not None:
-            ok_button.setText("添加")
+            ok_button.setText("解析并添加")
             ok_button.setProperty("variant", "primary")
         buttons.accepted.connect(self._on_accept)
         buttons.rejected.connect(self.reject)
 
         layout = QVBoxLayout(self)
-        layout.setContentsMargins(20, 18, 20, 18)
-        layout.setSpacing(14)
-        layout.addWidget(title)
-        layout.addWidget(subtitle)
-        layout.addLayout(form)
+        layout.setContentsMargins(22, 20, 22, 20)
+        layout.setSpacing(10)
+        layout.addLayout(header)
+        layout.addSpacing(6)
+        layout.addWidget(source_label)
+        layout.addWidget(self.web_rid_edit)
+        layout.addWidget(self.type_hint)
+        layout.addSpacing(4)
+        layout.addWidget(name_label)
+        layout.addWidget(self.name_edit)
+        layout.addWidget(self.error_label)
+        layout.addSpacing(2)
         layout.addWidget(hint)
+        layout.addSpacing(6)
         layout.addWidget(buttons)
 
+        self.web_rid_edit.textChanged.connect(self._update_type_hint)
+        self._update_type_hint("")
         self.web_rid_edit.setFocus()
+
+    def _update_type_hint(self, text: str) -> None:
+        value = (text or "").strip()
+        if not value:
+            self.type_hint.setText("等待输入链接或房间号…")
+            self._set_hint_role("Muted")
+            return
+        lowered = value.lower()
+        if "v.douyin.com" in lowered:
+            self.type_hint.setText("检测到抖音短链接：请先在浏览器中展开后复制完整链接。")
+            self._set_hint_role("WarningLabel")
+        elif "live.douyin.com" in lowered:
+            self.type_hint.setText("已识别：抖音直播间链接，将提取房间号。")
+            self._set_hint_role("SuccessLabel")
+        elif "douyin.com/user/" in lowered:
+            self.type_hint.setText(
+                "已识别：抖音主播主页链接，将匿名解析昵称、抖音号与房间号。"
+            )
+            self._set_hint_role("SuccessLabel")
+        elif value.isdigit():
+            self.type_hint.setText("已识别：直播间房间号。")
+            self._set_hint_role("SuccessLabel")
+        elif is_user_profile_input(value):
+            self.type_hint.setText("已识别：主播主页链接。")
+            self._set_hint_role("SuccessLabel")
+        else:
+            self.type_hint.setText("无法识别：请输入直播间链接、主播主页链接或纯数字房间号。")
+            self._set_hint_role("WarningLabel")
+
+    def _set_hint_role(self, object_name: str) -> None:
+        self.type_hint.setObjectName(object_name)
+        self.type_hint.style().unpolish(self.type_hint)
+        self.type_hint.style().polish(self.type_hint)
 
     def _on_accept(self) -> None:
         try:
-            validate_web_rid(self.web_rid_edit.text())
+            text = self.web_rid_edit.text()
+            # 用户主页链接在提交后联网解析，这里只做本地结构判断。
+            if not is_user_profile_input(text):
+                validate_web_rid(text)
             validate_display_name(self.name_edit.text())
         except ValueError as e:
             self.error_label.setText(str(e))
@@ -821,6 +1039,87 @@ class AddRoomDialog(ThemedDialog):
 
     def values(self) -> tuple[str, str]:
         return self.web_rid_edit.text(), self.name_edit.text()
+
+
+class ResolveResultDialog(ThemedDialog):
+    """展示主页解析结果，明确区分昵称、抖音号、sec_uid 与房间号。"""
+
+    def __init__(self, profile, parent=None) -> None:
+        super().__init__(parent)
+        self.setWindowTitle("解析结果")
+        self.setMinimumWidth(520)
+
+        title = QLabel("确认添加主播")
+        title.setObjectName("DialogTitle")
+        lead = QLabel("以下资料来自公开信息；缺失字段会保留已取得的身份信息。")
+        lead.setObjectName("DialogLead")
+        lead.setWordWrap(True)
+
+        rows = (
+            ("昵称", profile.nickname or "未取得"),
+            ("抖音号（unique_id）", profile.unique_id or "未取得"),
+            ("短 ID（short_id）", profile.short_id or "未取得"),
+            ("sec_uid", profile.sec_uid or "未取得"),
+            ("直播间房间号（room_id）", profile.web_rid or "未取得"),
+            ("直播状态", profile.live_state_text()),
+            ("数据来源", profile.source or "直播间链接"),
+        )
+        form = QFormLayout()
+        form.setSpacing(8)
+        form.setLabelAlignment(
+            Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter
+        )
+        for label, value in rows:
+            key = QLabel(label)
+            key.setObjectName("FieldLabel")
+            val = QLabel(value)
+            val.setObjectName("Secondary")
+            val.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
+            form.addRow(key, val)
+
+        banner = None
+        if profile.missing_fields:
+            banner = QFrame()
+            banner.setObjectName("DialogBanner")
+            banner.setProperty("tone", "warning")
+            banner_layout = QHBoxLayout(banner)
+            banner_layout.setContentsMargins(10, 8, 10, 8)
+            icon = QLabel()
+            icon.setPixmap(icons.pixmap("warning", "#F0B429", 15))
+            banner_layout.addWidget(icon)
+            text = QLabel(
+                "未取得：" + "、".join(profile.missing_fields)
+                + "。不会影响已取得资料的使用。"
+            )
+            text.setWordWrap(True)
+            banner_layout.addWidget(text, 1)
+
+        buttons = QDialogButtonBox(
+            QDialogButtonBox.StandardButton.Ok
+            | QDialogButtonBox.StandardButton.Cancel
+        )
+        localize_dialog_buttons(buttons)
+        ok_button = buttons.button(QDialogButtonBox.StandardButton.Ok)
+        if ok_button is not None:
+            ok_button.setText("确认添加")
+            ok_button.setProperty("variant", "primary")
+        no_button = buttons.button(QDialogButtonBox.StandardButton.Cancel)
+        if no_button is not None:
+            no_button.setText("取消")
+        buttons.accepted.connect(self.accept)
+        buttons.rejected.connect(self.reject)
+
+        layout = QVBoxLayout(self)
+        layout.setContentsMargins(22, 20, 22, 20)
+        layout.setSpacing(10)
+        layout.addWidget(title)
+        layout.addWidget(lead)
+        layout.addSpacing(4)
+        layout.addLayout(form)
+        if banner is not None:
+            layout.addWidget(banner)
+        layout.addSpacing(6)
+        layout.addWidget(buttons)
 
 
 class RoomEditDialog(ThemedDialog):
@@ -846,7 +1145,7 @@ class RoomEditDialog(ThemedDialog):
         form = QFormLayout(self)
         form.setContentsMargins(20, 18, 20, 18)
         form.setSpacing(10)
-        form.addRow("直播间 ID 或链接", self.web_rid_edit)
+        form.addRow("直播间/用户主页链接或 ID", self.web_rid_edit)
         form.addRow("显示名称", self.name_edit)
         form.addRow(self.error_label)
 
@@ -865,7 +1164,9 @@ class RoomEditDialog(ThemedDialog):
     def _on_accept(self) -> None:
         web_rid, display_name = self.values()
         try:
-            validate_web_rid(web_rid)
+            # 用户主页链接在提交后联网解析，这里只做本地结构判断。
+            if not is_user_profile_input(web_rid):
+                validate_web_rid(web_rid)
             validate_display_name(display_name)
         except ValueError as e:
             self.error_label.setText(str(e))
@@ -963,6 +1264,7 @@ class SettingsPanel(QWidget):
         outer.addWidget(self._build_storage_card(current))
         outer.addWidget(self._build_archive_card(current))
         outer.addWidget(self._build_account_card(current))
+        outer.addWidget(self._build_environment_card())
 
         self.error_label = QLabel("")
         self.error_label.setObjectName("ErrorLabel")
@@ -1035,6 +1337,7 @@ class SettingsPanel(QWidget):
         form.setFieldGrowthPolicy(QFormLayout.FieldGrowthPolicy.AllNonFixedFieldsGrow)
 
         self.ffmpeg_edit = QLineEdit(current.ffmpeg_path)
+        self.ffmpeg_edit.setCursorPosition(0)
         self.btn_browse_ffmpeg = QPushButton("浏览...")
         self.btn_detect_ffmpeg = QPushButton("检测")
         ffmpeg_row = QHBoxLayout()
@@ -1177,7 +1480,37 @@ class SettingsPanel(QWidget):
         layout.addLayout(form)
 
         hint = QLabel(
-            "未配置时按匿名访问；Cookie 不会写入数据库、日志或发布包。"
+            "未配置时按匿名访问；若 Cookie 损坏或无法解密，状态会显示错误，"
+            "不会静默按匿名继续。Cookie 不会写入数据库、日志或发布包。"
+        )
+        hint.setObjectName("Muted")
+        hint.setWordWrap(True)
+        layout.addWidget(hint)
+        return card
+
+    def _build_environment_card(self) -> QFrame:
+        card, layout = self._card(
+            "运行环境",
+            "数据目录与网络代理来自启动环境；修改后需重启程序才会生效。",
+        )
+        form = QFormLayout()
+        form.setSpacing(9)
+        form.setFieldGrowthPolicy(QFormLayout.FieldGrowthPolicy.AllNonFixedFieldsGrow)
+
+        self.data_dir_label = QLabel(self._service.data_dir_description())
+        self.data_dir_label.setWordWrap(True)
+        self.data_dir_label.setObjectName("Secondary")
+        self.proxy_status_label = QLabel(self._service.proxy_status())
+        self.proxy_status_label.setWordWrap(True)
+        self.proxy_status_label.setObjectName("Secondary")
+
+        form.addRow("数据目录", self.data_dir_label)
+        form.addRow("网络代理", self.proxy_status_label)
+        layout.addLayout(form)
+
+        hint = QLabel(
+            "代理仅支持环境变量 HTTP_PROXY / HTTPS_PROXY / NO_PROXY；"
+            "不支持系统代理。源码运行如需固定数据目录，请设置 DLR_DATA_DIR。"
         )
         hint.setObjectName("Muted")
         hint.setWordWrap(True)

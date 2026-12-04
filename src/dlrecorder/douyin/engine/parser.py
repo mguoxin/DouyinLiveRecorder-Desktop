@@ -6,6 +6,9 @@ from typing import Callable, Optional
 
 from ..parser import DouyinParser, ParseDetail
 from ...domain.states import ParseResult
+from ...infrastructure.credential_store import CredentialError
+from ...infrastructure.http_client import HttpClient, UrllibHttpClient
+from ...infrastructure.proxy import ProxySettings
 from .douyin import (
     DEFAULT_QUALITY,
     EngineError,
@@ -42,6 +45,9 @@ class EngineDouyinParser(DouyinParser):
         fallback: Optional[DouyinParser] = None,
         snapshot_provider: Optional[SnapshotProvider] = None,
         cookie_provider: Optional[CookieProvider] = None,
+        http_client: Optional[HttpClient] = None,
+        proxy: Optional[ProxySettings] = None,
+        profile_probe_live: bool = True,
     ) -> None:
         self._quality = quality
         self._timeout_s = timeout_s
@@ -50,6 +56,15 @@ class EngineDouyinParser(DouyinParser):
         self._cookie_provider = cookie_provider
         self._cookie_override: Optional[str] = None
         self._cookie_overridden = False
+        self._proxy = proxy
+        # 主页解析时是否顺带探测直播状态；离线测试可关闭以避免真实请求。
+        self._profile_probe_live = profile_probe_live
+        # 用户主页解析使用标准库客户端，沿用同一代理快照；可注入以便离线测试。
+        self._profile_http = (
+            http_client
+            if http_client is not None
+            else UrllibHttpClient(proxy=proxy)
+        )
 
     def set_quality(self, quality: str) -> None:
         """更新清晰度；``OD`` 不可用时引擎会自动降级到其他档位。"""
@@ -69,19 +84,100 @@ class EngineDouyinParser(DouyinParser):
             logger.info("抖音解析已切换为匿名访问")
 
     def _current_cookie(self) -> Optional[str]:
+        """读取当前 Cookie；凭据不可用时回退匿名（Cookie 仅为可选增强）。"""
         if self._cookie_overridden:
             return self._cookie_override
         if self._cookie_provider is None:
             return None
         try:
             return self._cookie_provider()
-        except Exception:  # noqa: BLE001 - 凭据读取失败按匿名处理
-            logger.warning("读取 Cookie 失败，本次按匿名访问", exc_info=True)
+        except CredentialError as exc:
+            logger.warning(
+                "抖音 Cookie 不可用（%s），本次按匿名请求继续",
+                getattr(exc, "kind", "unknown"),
+            )
             return None
 
     def fetch_and_parse(self, web_rid: str) -> tuple[ParseResult, Optional[int]]:
         detail = self.fetch_and_parse_detail(web_rid)
         return detail.result, detail.status
+
+    def resolve_user_profile_detail(self, value: str):
+        """解析用户主页链接，返回含昵称/抖音号/room_id/直播状态的公开资料。"""
+        from ..profile import resolve_user_profile
+
+        profile = resolve_user_profile(
+            value,
+            http_client=self._profile_http,
+            cookie=self._current_cookie(),
+            timeout_s=self._timeout_s,
+            proxy=self._proxy,
+            probe_live=self._profile_probe_live,
+        )
+        logger.info(
+            "用户主页解析结果 sec_uid=%s 昵称=%s 抖音号=%s 直播状态=%s 缺失字段=%s",
+            profile.sec_uid,
+            profile.nickname or "-",
+            profile.web_rid or "-",
+            profile.live_status,
+            ",".join(profile.missing_fields) or "-",
+        )
+        return profile
+
+    def resolve_user_profile(self, value: str) -> str:
+        """把用户主页链接解析为抖音号（unique_id / short_id）。
+
+        失败时抛出 ``UserProfileError``（ValueError），不会把“未开播”当成无效链接。
+        """
+        from ..profile import UserProfileError, construct_live_url, describe_kind
+
+        profile = self.resolve_user_profile_detail(value)
+        if profile.web_rid:
+            logger.info(
+                "用户主页已解析为抖音号 %s（直播间地址 %s）",
+                profile.web_rid,
+                construct_live_url(profile.web_rid),
+            )
+            return profile.web_rid
+        reason = describe_kind(profile.kind)
+        raise UserProfileError(
+            "已识别主播主页（sec_uid={}，昵称={}），但未能取得可监控的抖音号"
+            "（unique_id/short_id）。原因：{}。"
+            "注意：主播未开播不代表用户主页链接无效；可稍后重试，"
+            "或在设置中配置 Cookie 作为可选增强。".format(
+                profile.sec_uid,
+                profile.nickname or "未取得",
+                reason,
+            )
+        )
+
+    def _snapshot_with_anonymous_fallback(self, rid: str, cookie: Optional[str]):
+        """Cookie 请求失败（失效/风控/HTTP 错误）时用匿名请求重试一次。"""
+        try:
+            return self._snapshot(
+                rid,
+                quality=self._quality,
+                cookie=cookie,
+                timeout_s=self._timeout_s,
+                proxy=self._proxy,
+            )
+        except EngineError as exc:
+            if not cookie or isinstance(
+                exc, (RoomUnavailableError, StreamInfoMissingError)
+            ):
+                raise
+            logger.warning(
+                "已配置 Cookie 的请求失败（%s），回退匿名重试 web_rid=%s",
+                type(exc).__name__,
+                rid,
+            )
+            return self._snapshot(
+                rid,
+                quality=self._quality,
+                cookie=None,
+                timeout_s=self._timeout_s,
+                proxy=self._proxy,
+            )
 
     def fetch_and_parse_detail(self, web_rid: str) -> ParseDetail:
         rid = (web_rid or "").strip()
@@ -90,12 +186,7 @@ class EngineDouyinParser(DouyinParser):
 
         cookie = self._current_cookie()
         try:
-            snapshot = self._snapshot(
-                rid,
-                quality=self._quality,
-                cookie=cookie,
-                timeout_s=self._timeout_s,
-            )
+            snapshot = self._snapshot_with_anonymous_fallback(rid, cookie)
         except (RiskControlError, RoomUnavailableError, StreamInfoMissingError) as e:
             detail = self._try_fallback(rid, e)
             if detail is not None:
@@ -135,6 +226,7 @@ class EngineDouyinParser(DouyinParser):
             result=ParseResult.SUCCESS,
             status=snapshot.status,
             stream_url=stream_url,
+            anchor_name=snapshot.anchor_name,
         )
 
     def _try_fallback(self, web_rid: str, cause: Exception) -> Optional[ParseDetail]:

@@ -412,7 +412,7 @@ def db(tmp_path: Path) -> Database:
 
 def test_schema_version(db: Database) -> None:
     row = db._get_conn().execute("SELECT MAX(version) AS v FROM schema_version").fetchone()
-    assert row["v"] == 4
+    assert row["v"] == 5
 
 
 def test_add_and_list_room(db: Database) -> None:
@@ -504,7 +504,7 @@ def test_new_database_directly_initializes_latest_schema(tmp_path: Path) -> None
     path = tmp_path / "fresh.db"
     db = Database(path)
     conn = db._get_conn()
-    assert conn.execute("SELECT MAX(version) FROM schema_version").fetchone()[0] == 4
+    assert conn.execute("SELECT MAX(version) FROM schema_version").fetchone()[0] == 5
     for table in ("monitor_sessions", "recordings"):
         columns = {row["name"]: row for row in conn.execute(f"PRAGMA table_info({table})")}
         assert columns["room_id"]["notnull"] == 0
@@ -570,7 +570,7 @@ def test_v1_migration_preserves_history_snapshots_and_objects(tmp_path: Path) ->
     after_state = _read_database_state(path)
 
     assert _custom_object_definitions(after_state) == _custom_object_definitions(before_state)
-    assert conn.execute("SELECT MAX(version) FROM schema_version").fetchone()[0] == 4
+    assert conn.execute("SELECT MAX(version) FROM schema_version").fetchone()[0] == 5
     assert conn.execute("SELECT COUNT(*) FROM rooms").fetchone()[0] == 2
     assert conn.execute("SELECT COUNT(*) FROM monitor_sessions").fetchone()[0] == 2
     assert conn.execute("SELECT COUNT(*) FROM recordings").fetchone()[0] == 3
@@ -956,7 +956,7 @@ def test_post_commit_foreign_key_failure_reports_committed_v2(
     reopened = Database(path)
     conn = reopened._get_conn()
     assert conn.execute("PRAGMA foreign_keys").fetchone()[0] == 1
-    assert conn.execute("SELECT MAX(version) FROM schema_version").fetchone()[0] == 4
+    assert conn.execute("SELECT MAX(version) FROM schema_version").fetchone()[0] == 5
     assert conn.execute("PRAGMA foreign_key_check").fetchall() == []
     assert _read_database_state(path) == expected_state
     reopened.close()
@@ -1016,7 +1016,7 @@ def test_backup_internal_failure_preserves_primary_error_and_closes_connections(
     reopened = Database(path)
     conn = reopened._get_conn()
     assert conn.execute("PRAGMA foreign_keys").fetchone()[0] == 1
-    assert conn.execute("SELECT MAX(version) FROM schema_version").fetchone()[0] == 4
+    assert conn.execute("SELECT MAX(version) FROM schema_version").fetchone()[0] == 5
     assert conn.execute("PRAGMA foreign_key_check").fetchall() == []
     reopened.close()
 
@@ -1103,7 +1103,7 @@ def test_commit_rollback_then_exception_reports_unknown_and_preserves_v1(
     reopened = Database(path)
     conn = reopened._get_conn()
     assert conn.execute("PRAGMA foreign_keys").fetchone()[0] == 1
-    assert conn.execute("SELECT MAX(version) FROM schema_version").fetchone()[0] == 4
+    assert conn.execute("SELECT MAX(version) FROM schema_version").fetchone()[0] == 5
     assert conn.execute("PRAGMA foreign_key_check").fetchall() == []
     assert conn.execute(
         "SELECT web_rid_snapshot FROM recordings WHERE id=202"

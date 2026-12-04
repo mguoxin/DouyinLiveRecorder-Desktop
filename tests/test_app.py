@@ -856,11 +856,12 @@ def test_start_monitor_button_reflects_backend_state(app, monkeypatch):
 def test_default_base_dir_uses_executable_when_frozen(monkeypatch, tmp_path):
     """打包运行使用可执行文件所在目录，避免工作目录不同导致数据分裂。"""
     from dlrecorder.application import app as app_module
+    from dlrecorder.infrastructure import config as config_module
 
     monkeypatch.delenv("DLR_DATA_DIR", raising=False)
-    monkeypatch.setattr(app_module.sys, "frozen", True, raising=False)
+    monkeypatch.setattr(config_module.sys, "frozen", True, raising=False)
     monkeypatch.setattr(
-        app_module.sys, "executable", str(tmp_path / "DouyinLiveRecorder.exe")
+        config_module.sys, "executable", str(tmp_path / "DouyinLiveRecorder.exe")
     )
 
     assert app_module._default_base_dir() == tmp_path
@@ -878,9 +879,10 @@ def test_default_base_dir_prefers_data_dir_override(monkeypatch, tmp_path):
 def test_default_base_dir_uses_cwd_for_source_run(monkeypatch):
     """源码运行保持使用当前工作目录。"""
     from dlrecorder.application import app as app_module
+    from dlrecorder.infrastructure import config as config_module
 
     monkeypatch.delenv("DLR_DATA_DIR", raising=False)
-    monkeypatch.delattr(app_module.sys, "frozen", raising=False)
+    monkeypatch.delattr(config_module.sys, "frozen", raising=False)
 
     assert app_module._default_base_dir() == Path.cwd()
 

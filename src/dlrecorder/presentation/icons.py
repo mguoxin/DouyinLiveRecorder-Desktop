@@ -1,10 +1,21 @@
-"""用 QPainter 绘制界面图标，避免引入外部图标资源与额外依赖。"""
+"""DouyinLiveRecorder 原创图标体系（QPainter 矢量绘制）。
+
+设计规范：
+- 20×20 画布、1.6px 圆头线条、2..18 安全区，确保 16px 下仍清晰。
+- 单色描边图标跟随主题令牌着色，悬停/选中/禁用由调用方分状态生成。
+- 主图标为独立品牌标识：紫色渐变圆角底 + 白色播放三角 + 录制指示点，
+  不使用抖音官方标识，也不复制 BiliRecorder 的 Logo。
+"""
 from __future__ import annotations
 
-from PySide6.QtCore import QPointF, QRectF, Qt
+import struct
+from pathlib import Path
+
+from PySide6.QtCore import QBuffer, QByteArray, QIODevice, QPointF, QRectF, Qt
 from PySide6.QtGui import (
     QColor,
     QIcon,
+    QLinearGradient,
     QPainter,
     QPainterPath,
     QPen,
@@ -13,6 +24,10 @@ from PySide6.QtGui import (
 )
 
 _CACHE: dict[tuple[str, str, int], QPixmap] = {}
+
+BRAND_TOP = "#8B6CF0"
+BRAND_BOTTOM = "#5B3FC4"
+BRAND_DEEP = "#2B1E5C"
 
 
 def _render(name: str, color: str, size: int, scale: int = 2) -> QPixmap:
@@ -39,55 +54,114 @@ def _pen(color: QColor, width: float = 1.6) -> QPen:
     return pen
 
 
+def _polyline(painter: QPainter, points: list[tuple[float, float]]) -> None:
+    painter.drawPolyline(QPolygonF([QPointF(x, y) for x, y in points]))
+
+
+def _rounded(painter: QPainter, x: float, y: float, w: float, h: float, r: float) -> None:
+    painter.drawRoundedRect(QRectF(x, y, w, h), r, r)
+
+
 def _draw(painter: QPainter, name: str, color: QColor) -> None:
     painter.setPen(_pen(color))
     painter.setBrush(Qt.BrushStyle.NoBrush)
 
-    if name == "rooms":
-        painter.drawRoundedRect(QRectF(2.5, 4.0, 15.0, 12.0), 2.4, 2.4)
+    if name in ("rooms", "monitor"):
+        _rounded(painter, 2.4, 4.2, 15.2, 11.8, 2.6)
         painter.setBrush(color)
         painter.setPen(Qt.PenStyle.NoPen)
         painter.drawPolygon(
-            QPolygonF(
-                [QPointF(8.4, 7.4), QPointF(13.2, 10.0), QPointF(8.4, 12.6)]
-            )
+            QPolygonF([QPointF(8.4, 7.3), QPointF(13.1, 10.0), QPointF(8.4, 12.7)])
         )
-    elif name == "history":
-        painter.drawEllipse(QRectF(3.0, 3.0, 14.0, 14.0))
-        painter.drawLine(QPointF(10.0, 6.0), QPointF(10.0, 10.2))
-        painter.drawLine(QPointF(10.0, 10.2), QPointF(13.0, 12.0))
-    elif name == "logs":
-        painter.drawRoundedRect(QRectF(2.5, 3.5, 15.0, 13.0), 2.2, 2.2)
-        painter.drawPolyline(
-            QPolygonF([QPointF(6.0, 7.5), QPointF(8.6, 10.0), QPointF(6.0, 12.5)])
+    elif name in ("history", "clock"):
+        painter.drawArc(QRectF(3.0, 3.0, 14.0, 14.0), 40 * 16, 300 * 16)
+        painter.drawLine(QPointF(10.0, 6.2), QPointF(10.0, 10.2))
+        painter.drawLine(QPointF(10.0, 10.2), QPointF(12.9, 11.9))
+        painter.setBrush(color)
+        painter.setPen(Qt.PenStyle.NoPen)
+        painter.drawPolygon(
+            QPolygonF([QPointF(15.8, 2.5), QPointF(17.6, 6.2), QPointF(14.0, 6.6)])
         )
-        painter.drawLine(QPointF(10.8, 12.6), QPointF(14.0, 12.6))
+    elif name in ("library", "folder"):
+        path = QPainterPath()
+        path.moveTo(2.6, 6.4)
+        path.lineTo(7.6, 6.4)
+        path.lineTo(9.2, 8.2)
+        path.lineTo(17.4, 8.2)
+        path.lineTo(17.4, 15.4)
+        path.lineTo(2.6, 15.4)
+        path.closeSubpath()
+        painter.drawPath(path)
+    elif name in ("folder-open",):
+        path = QPainterPath()
+        path.moveTo(2.6, 6.4)
+        path.lineTo(7.6, 6.4)
+        path.lineTo(9.2, 8.2)
+        path.lineTo(17.4, 8.2)
+        path.lineTo(17.4, 15.4)
+        path.lineTo(2.6, 15.4)
+        path.closeSubpath()
+        painter.drawPath(path)
+        painter.drawLine(QPointF(2.6, 11.0), QPointF(17.4, 11.0))
+    elif name in ("automation", "shield"):
+        _polyline(
+            painter,
+            [
+                (10.0, 2.8),
+                (16.2, 5.4),
+                (16.2, 9.9),
+                (10.0, 17.2),
+                (3.8, 9.9),
+                (3.8, 5.4),
+                (10.0, 2.8),
+            ],
+        )
+        painter.drawLine(QPointF(10.0, 7.2), QPointF(10.0, 11.4))
+        painter.setBrush(color)
+        painter.setPen(Qt.PenStyle.NoPen)
+        painter.drawEllipse(QPointF(10.0, 13.7), 1.05, 1.05)
+    elif name in ("stats", "chart"):
+        painter.drawLine(QPointF(3.0, 16.6), QPointF(17.0, 16.6))
+        painter.setBrush(color)
+        painter.setPen(Qt.PenStyle.NoPen)
+        painter.drawRoundedRect(QRectF(4.2, 10.4, 2.8, 5.0), 1.0, 1.0)
+        painter.drawRoundedRect(QRectF(8.6, 6.6, 2.8, 8.8), 1.0, 1.0)
+        painter.drawRoundedRect(QRectF(13.0, 3.4, 2.8, 12.0), 1.0, 1.0)
+    elif name in ("logs", "terminal"):
+        _rounded(painter, 2.4, 3.6, 15.2, 12.8, 2.4)
+        _polyline(painter, [(6.0, 7.6), (8.4, 10.0), (6.0, 12.4)])
+        painter.drawLine(QPointF(10.6, 12.5), QPointF(13.8, 12.5))
     elif name == "settings":
-        for y, knob_x in ((6.0, 12.8), (10.0, 7.4), (14.0, 12.2)):
+        for y, knob_x in ((6.0, 12.9), (10.0, 7.3), (14.0, 12.2)):
             painter.drawLine(QPointF(3.2, y), QPointF(16.8, y))
             painter.setBrush(color)
             painter.drawEllipse(QPointF(knob_x, y), 1.7, 1.7)
             painter.setBrush(Qt.BrushStyle.NoBrush)
-    elif name == "add":
+    elif name == "home":
+        _polyline(painter, [(3.2, 9.6), (10.0, 3.4), (16.8, 9.6)])
+        _polyline(painter, [(5.0, 8.6), (5.0, 16.4), (15.0, 16.4), (15.0, 8.6)])
+        painter.drawLine(QPointF(8.6, 16.4), QPointF(8.6, 12.0))
+        painter.drawLine(QPointF(8.6, 12.0), QPointF(11.4, 12.0))
+        painter.drawLine(QPointF(11.4, 12.0), QPointF(11.4, 16.4))
+    elif name in ("add", "plus"):
         painter.drawLine(QPointF(10.0, 4.2), QPointF(10.0, 15.8))
         painter.drawLine(QPointF(4.2, 10.0), QPointF(15.8, 10.0))
     elif name == "edit":
-        painter.drawLine(QPointF(4.5, 15.5), QPointF(14.6, 5.4))
-        painter.drawLine(QPointF(12.9, 3.7), QPointF(16.3, 7.1))
-        painter.drawLine(QPointF(4.5, 15.5), QPointF(4.2, 12.9))
-        painter.drawLine(QPointF(4.5, 15.5), QPointF(7.1, 15.2))
-    elif name == "delete":
-        painter.drawLine(QPointF(3.8, 6.0), QPointF(16.2, 6.0))
-        painter.drawLine(QPointF(8.0, 3.8), QPointF(12.0, 3.8))
-        painter.drawPolyline(
-            QPolygonF(
-                [
-                    QPointF(5.4, 6.0),
-                    QPointF(6.3, 16.4),
-                    QPointF(13.7, 16.4),
-                    QPointF(14.6, 6.0),
-                ]
-            )
+        painter.drawLine(QPointF(4.4, 15.6), QPointF(14.8, 5.2))
+        painter.drawLine(QPointF(12.9, 3.4), QPointF(16.6, 7.1))
+        painter.drawLine(QPointF(4.4, 15.6), QPointF(4.1, 12.9))
+        painter.drawLine(QPointF(4.4, 15.6), QPointF(7.1, 15.3))
+    elif name in ("delete", "trash"):
+        painter.drawLine(QPointF(3.6, 6.0), QPointF(16.4, 6.0))
+        painter.drawLine(QPointF(8.0, 3.7), QPointF(12.0, 3.7))
+        _polyline(
+            painter,
+            [
+                (5.2, 6.0),
+                (6.2, 16.5),
+                (13.8, 16.5),
+                (14.8, 6.0),
+            ],
         )
         painter.drawLine(QPointF(8.5, 9.0), QPointF(8.9, 13.6))
         painter.drawLine(QPointF(11.5, 9.0), QPointF(11.1, 13.6))
@@ -95,73 +169,128 @@ def _draw(painter: QPainter, name: str, color: QColor) -> None:
         painter.setBrush(color)
         painter.setPen(Qt.PenStyle.NoPen)
         painter.drawPolygon(
-            QPolygonF(
-                [QPointF(6.4, 4.2), QPointF(16.2, 10.0), QPointF(6.4, 15.8)]
-            )
+            QPolygonF([QPointF(6.6, 4.2), QPointF(16.0, 10.0), QPointF(6.6, 15.8)])
         )
     elif name == "stop":
         painter.setBrush(color)
         painter.setPen(Qt.PenStyle.NoPen)
-        painter.drawRoundedRect(QRectF(5.2, 5.2, 9.6, 9.6), 1.6, 1.6)
+        painter.drawRoundedRect(QRectF(5.4, 5.4, 9.2, 9.2), 1.8, 1.8)
     elif name == "record":
         painter.drawEllipse(QRectF(3.2, 3.2, 13.6, 13.6))
         painter.setBrush(color)
         painter.setPen(Qt.PenStyle.NoPen)
-        painter.drawEllipse(QRectF(7.1, 7.1, 5.8, 5.8))
-    elif name == "folder":
-        path = QPainterPath()
-        path.moveTo(3.0, 6.2)
-        path.lineTo(7.8, 6.2)
-        path.lineTo(9.3, 8.2)
-        path.lineTo(17.0, 8.2)
-        path.lineTo(17.0, 15.2)
-        path.lineTo(3.0, 15.2)
-        path.closeSubpath()
-        painter.drawPath(path)
+        painter.drawEllipse(QRectF(7.2, 7.2, 5.6, 5.6))
     elif name == "refresh":
-        painter.drawArc(QRectF(4.0, 4.0, 12.0, 12.0), 50 * 16, 285 * 16)
+        painter.drawArc(QRectF(4.0, 4.0, 12.0, 12.0), 55 * 16, 280 * 16)
         painter.setBrush(color)
         painter.setPen(Qt.PenStyle.NoPen)
         painter.drawPolygon(
-            QPolygonF(
-                [QPointF(13.2, 2.6), QPointF(16.7, 5.9), QPointF(12.6, 7.0)]
-            )
+            QPolygonF([QPointF(12.4, 1.9), QPointF(17.6, 5.6), QPointF(11.9, 8.2)])
         )
     elif name == "external":
-        painter.drawPolyline(
-            QPolygonF(
-                [
-                    QPointF(9.0, 5.0),
-                    QPointF(4.2, 5.0),
-                    QPointF(4.2, 15.8),
-                    QPointF(15.0, 15.8),
-                    QPointF(15.0, 11.0),
-                ]
-            )
+        _polyline(
+            painter,
+            [
+                (9.2, 5.0),
+                (4.2, 5.0),
+                (4.2, 15.6),
+                (14.8, 15.6),
+                (14.8, 10.8),
+            ],
         )
-        painter.drawLine(QPointF(11.0, 4.5), QPointF(16.0, 4.5))
-        painter.drawLine(QPointF(16.0, 4.5), QPointF(16.0, 9.5))
-        painter.drawLine(QPointF(10.2, 10.3), QPointF(16.0, 4.5))
-    elif name == "shield":
-        painter.drawPolyline(
-            QPolygonF(
-                [
-                    QPointF(10.0, 3.0),
-                    QPointF(16.2, 5.4),
-                    QPointF(16.2, 10.0),
-                    QPointF(10.0, 17.0),
-                    QPointF(3.8, 10.0),
-                    QPointF(3.8, 5.4),
-                    QPointF(10.0, 3.0),
-                ]
-            )
-        )
+        painter.drawLine(QPointF(11.0, 4.6), QPointF(15.8, 4.6))
+        painter.drawLine(QPointF(15.8, 4.6), QPointF(15.8, 9.4))
+        painter.drawLine(QPointF(10.2, 10.2), QPointF(15.8, 4.6))
     elif name == "empty-room":
-        painter.setPen(_pen(color, 1.3))
-        painter.drawRoundedRect(QRectF(1.8, 4.4, 16.4, 11.6), 2.4, 2.4)
-        painter.drawEllipse(QRectF(7.6, 7.6, 4.8, 4.8))
+        painter.setPen(_pen(color, 1.4))
+        painter.drawRoundedRect(QRectF(1.9, 5.0, 16.2, 10.4), 2.4, 2.4)
+        painter.drawEllipse(QRectF(7.8, 7.8, 4.4, 4.4))
+    elif name == "search":
+        painter.drawEllipse(QRectF(3.4, 3.4, 10.4, 10.4))
+        painter.drawLine(QPointF(13.0, 13.0), QPointF(16.8, 16.8))
+    elif name in ("success", "check"):
+        _polyline(painter, [(4.0, 10.4), (8.4, 14.6), (16.2, 5.6)])
+    elif name in ("warning", "alert"):
+        _polyline(painter, [(10.0, 3.2), (17.2, 16.2), (2.8, 16.2), (10.0, 3.2)])
+        painter.drawLine(QPointF(10.0, 7.6), QPointF(10.0, 11.6))
+        painter.setBrush(color)
+        painter.setPen(Qt.PenStyle.NoPen)
+        painter.drawEllipse(QPointF(10.0, 13.9), 1.0, 1.0)
+    elif name in ("error", "close"):
+        painter.drawLine(QPointF(5.4, 5.4), QPointF(14.6, 14.6))
+        painter.drawLine(QPointF(14.6, 5.4), QPointF(5.4, 14.6))
+    elif name == "minimize":
+        painter.drawLine(QPointF(5.0, 12.4), QPointF(15.0, 12.4))
+    elif name in ("wait", "hourglass"):
+        painter.drawArc(QRectF(5.0, 3.2, 10.0, 13.6), 90 * 16, -180 * 16)
+        painter.drawArc(QRectF(5.0, 3.2, 10.0, 13.6), 90 * 16, 180 * 16)
+        painter.drawLine(QPointF(5.0, 3.2), QPointF(15.0, 3.2))
+        painter.drawLine(QPointF(5.0, 16.8), QPointF(15.0, 16.8))
+    elif name in ("network", "proxy", "cloud"):
+        painter.drawArc(QRectF(2.8, 3.2, 8.0, 8.0), 0, 360 * 16)
+        painter.drawArc(QRectF(9.2, 8.8, 8.0, 8.0), 0, 360 * 16)
+        painter.drawLine(QPointF(6.8, 7.2), QPointF(13.2, 12.8))
+    elif name == "sun":
+        painter.drawEllipse(QRectF(6.4, 6.4, 7.2, 7.2))
+        for start, end in (
+            ((10.0, 2.2), (10.0, 4.2)),
+            ((10.0, 15.8), (10.0, 17.8)),
+            ((2.2, 10.0), (4.2, 10.0)),
+            ((15.8, 10.0), (17.8, 10.0)),
+            ((4.5, 4.5), (5.9, 5.9)),
+            ((14.1, 14.1), (15.5, 15.5)),
+            ((15.5, 4.5), (14.1, 5.9)),
+            ((5.9, 14.1), (4.5, 15.5)),
+        ):
+            painter.drawLine(QPointF(*start), QPointF(*end))
+    elif name == "moon":
+        path = QPainterPath()
+        path.moveTo(11.4, 3.0)
+        path.cubicTo(6.2, 3.6, 3.6, 8.0, 5.4, 12.4)
+        path.cubicTo(6.8, 15.8, 10.4, 17.2, 14.4, 16.2)
+        path.cubicTo(10.6, 15.0, 8.2, 11.0, 9.2, 7.2)
+        path.cubicTo(9.6, 5.4, 10.4, 4.0, 11.4, 3.0)
+        painter.drawPath(path)
+    elif name == "system":
+        _rounded(painter, 2.6, 3.8, 14.8, 10.0, 1.8)
+        painter.drawLine(QPointF(7.0, 17.0), QPointF(13.0, 17.0))
+        painter.drawLine(QPointF(10.0, 13.8), QPointF(10.0, 17.0))
+    elif name == "tray":
+        _rounded(painter, 2.6, 4.6, 14.8, 11.0, 2.2)
+        painter.drawLine(QPointF(2.6, 12.2), QPointF(17.4, 12.2))
+        painter.drawLine(QPointF(8.0, 12.2), QPointF(8.0, 15.6))
+        painter.drawLine(QPointF(12.0, 12.2), QPointF(12.0, 15.6))
+    elif name == "info":
+        painter.drawEllipse(QRectF(3.2, 3.2, 13.6, 13.6))
+        painter.drawLine(QPointF(10.0, 8.8), QPointF(10.0, 13.8))
+        painter.setBrush(color)
+        painter.setPen(Qt.PenStyle.NoPen)
+        painter.drawEllipse(QPointF(10.0, 6.4), 1.0, 1.0)
+    elif name == "file":
+        path = QPainterPath()
+        path.moveTo(4.6, 2.8)
+        path.lineTo(11.6, 2.8)
+        path.lineTo(15.4, 6.6)
+        path.lineTo(15.4, 17.2)
+        path.lineTo(4.6, 17.2)
+        path.closeSubpath()
+        painter.drawPath(path)
+        painter.drawLine(QPointF(11.4, 3.0), QPointF(11.4, 6.8))
+        painter.drawLine(QPointF(11.4, 6.8), QPointF(15.2, 6.8))
+    elif name == "copy":
+        _rounded(painter, 6.4, 6.4, 10.2, 10.2, 2.0)
+        _polyline(painter, [(13.6, 6.4), (13.6, 3.4), (3.4, 3.4), (3.4, 13.6), (6.4, 13.6)])
+    elif name == "disk":
+        painter.drawEllipse(QRectF(3.0, 3.0, 14.0, 14.0))
+        painter.drawEllipse(QRectF(7.2, 7.2, 5.6, 5.6))
+        painter.drawLine(QPointF(10.0, 3.0), QPointF(10.0, 7.2))
+    elif name == "arrow-right":
+        painter.drawLine(QPointF(3.6, 10.0), QPointF(16.0, 10.0))
+        _polyline(painter, [(11.4, 5.4), (16.0, 10.0), (11.4, 14.6)])
+    elif name == "chevron-down":
+        _polyline(painter, [(5.4, 8.0), (10.0, 12.6), (14.6, 8.0)])
     else:
-        painter.drawEllipse(QRectF(5.0, 5.0, 10.0, 10.0))
+        painter.drawEllipse(QRectF(4.6, 4.6, 10.8, 10.8))
 
 
 def icon(name: str, color: str, size: int = 18) -> QIcon:
@@ -206,24 +335,40 @@ def stateful_icon(
 
 
 def _logo_pixmap(size: int, scale: int = 2) -> QPixmap:
+    """原创主图标：紫色渐变圆角底 + 白色播放三角 + 录制指示点。"""
     pixmap = QPixmap(size * scale, size * scale)
     pixmap.fill(Qt.GlobalColor.transparent)
     pixmap.setDevicePixelRatio(float(scale))
     painter = QPainter(pixmap)
     painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
     painter.scale(size / 20.0, size / 20.0)
+
+    gradient = QLinearGradient(0.0, 0.0, 20.0, 20.0)
+    gradient.setColorAt(0.0, QColor(BRAND_TOP))
+    gradient.setColorAt(1.0, QColor(BRAND_BOTTOM))
     painter.setPen(Qt.PenStyle.NoPen)
-    painter.setBrush(QColor("#E11D48"))
-    painter.drawRoundedRect(QRectF(0.6, 0.6, 18.8, 18.8), 5.2, 5.2)
+    painter.setBrush(gradient)
+    painter.drawRoundedRect(QRectF(0.4, 0.4, 19.2, 19.2), 5.4, 5.4)
+
+    # 顶部高光，避免纯色块在大尺寸下显得平板。
+    painter.setBrush(QColor(255, 255, 255, 26))
+    painter.drawRoundedRect(QRectF(1.2, 1.2, 17.6, 7.0), 4.4, 4.4)
+
+    # 白色播放三角：录制/捕获语义。
     painter.setBrush(QColor("#FFFFFF"))
     painter.drawPolygon(
-        QPolygonF([QPointF(7.2, 5.4), QPointF(15.0, 10.0), QPointF(7.2, 14.6)])
+        QPolygonF([QPointF(7.0, 5.0), QPointF(15.0, 10.0), QPointF(7.0, 15.0)])
     )
-    painter.setBrush(QColor("#FFFFFF"))
-    painter.setPen(Qt.PenStyle.NoPen)
-    painter.drawEllipse(QPointF(15.8, 15.8), 2.2, 2.2)
+    # 右下角录制指示点：与暂停/停止区分，缩小后仍保留品牌识别。
+    painter.setBrush(QColor("#FF6B8A"))
+    painter.drawEllipse(QPointF(15.9, 15.9), 1.9, 1.9)
     painter.end()
     return pixmap
+
+
+def logo_pixmap(size: int) -> QPixmap:
+    """返回指定逻辑尺寸的高清主图标。"""
+    return _logo_pixmap(size, 2)
 
 
 def app_icon() -> QIcon:
@@ -232,6 +377,60 @@ def app_icon() -> QIcon:
         result.addPixmap(_logo_pixmap(size, 1))
         result.addPixmap(_logo_pixmap(size, 2))
     return result
+
+
+def _png_bytes(pixmap: QPixmap) -> bytes:
+    buffer = QBuffer()
+    buffer.open(QIODevice.OpenModeFlag.WriteOnly)
+    pixmap.save(buffer, "PNG")
+    data: QByteArray = buffer.data()
+    return bytes(data)
+
+
+def _exact_logo_pixmap(size: int) -> QPixmap:
+    """渲染 4 倍超采样后缩放到精确像素尺寸，保证 ICO 帧与目录声明一致。"""
+    big = _logo_pixmap(size, 4)
+    target = QPixmap(size, size)
+    target.fill(Qt.GlobalColor.transparent)
+    painter = QPainter(target)
+    painter.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform, True)
+    painter.drawImage(
+        QRectF(0, 0, size, size),
+        big.toImage().scaled(
+            size * 4,
+            size * 4,
+            Qt.AspectRatioMode.IgnoreAspectRatio,
+            Qt.TransformationMode.SmoothTransformation,
+        ),
+    )
+    painter.end()
+    return target
+
+
+def export_ico(path: str | Path, sizes: tuple[int, ...] = (16, 24, 32, 48, 64, 128, 256)) -> Path:
+    """把主图标写成 Windows 多尺寸 ICO（PNG 压缩帧，无需 Pillow）。"""
+    target = Path(path)
+    target.parent.mkdir(parents=True, exist_ok=True)
+    frames: list[tuple[int, bytes]] = []
+    for size in sizes:
+        frames.append((size, _png_bytes(_exact_logo_pixmap(size))))
+
+    header = struct.pack("<HHH", 0, 1, len(frames))
+    directory = bytearray()
+    offset = 6 + 16 * len(frames)
+    for size, data in frames:
+        width = 0 if size >= 256 else size
+        height = 0 if size >= 256 else size
+        directory += struct.pack(
+            "<BBBBHHII", width, height, 0, 0, 1, 32, len(data), offset
+        )
+        offset += len(data)
+    with target.open("wb") as handle:
+        handle.write(header)
+        handle.write(directory)
+        for _size, data in frames:
+            handle.write(data)
+    return target
 
 
 def pixmap(name: str, color: str, size: int = 40) -> QPixmap:

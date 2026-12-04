@@ -1,6 +1,8 @@
 """引擎解析器适配层测试（不访问网络）。"""
 from __future__ import annotations
 
+import pytest
+
 from dlrecorder.douyin.engine.douyin import (
     EngineError,
     RiskControlError,
@@ -12,6 +14,7 @@ from dlrecorder.douyin.engine.douyin import (
 from dlrecorder.douyin.engine.parser import EngineDouyinParser
 from dlrecorder.domain.states import ParseResult
 from dlrecorder.douyin.parser import ParseDetail
+from dlrecorder.infrastructure.credential_store import CredentialError
 
 
 def _live_snapshot(**kwargs) -> RoomSnapshot:
@@ -164,11 +167,16 @@ def test_runtime_quality_and_cookie_updates_take_effect():
 
 def test_cookie_provider_failure_falls_back_to_anonymous():
     def broken():
-        raise OSError("凭据不可读")
+        raise CredentialError("read_failed", "已保存但读取失败")
 
-    parser = EngineDouyinParser(
-        snapshot_provider=lambda rid, **kw: _live_snapshot(),
-        cookie_provider=broken,
-    )
+    seen: dict = {}
+
+    def snapshot(rid, **kwargs):
+        seen.update(kwargs)
+        return _live_snapshot()
+
+    parser = EngineDouyinParser(snapshot_provider=snapshot, cookie_provider=broken)
     detail = parser.fetch_and_parse_detail("123")
+    # Cookie 仅为可选增强：凭据不可用时按匿名请求继续，监控不中断。
     assert detail.result == ParseResult.SUCCESS
+    assert seen["cookie"] is None

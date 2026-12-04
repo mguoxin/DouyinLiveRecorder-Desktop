@@ -8,8 +8,10 @@ from PySide6.QtCore import QSize, Qt, QTimer, Signal
 from PySide6.QtWidgets import (
     QApplication,
     QButtonGroup,
+    QComboBox,
     QFrame,
     QHBoxLayout,
+    QHeaderView,
     QLabel,
     QMenu,
     QPushButton,
@@ -17,6 +19,7 @@ from PySide6.QtWidgets import (
     QSizePolicy,
     QStackedWidget,
     QTableWidget,
+    QTableWidgetItem,
     QVBoxLayout,
     QWidget,
 )
@@ -37,28 +40,34 @@ from .widgets import (
 )
 
 
-def _title_block(title: str, subtitle: str) -> QVBoxLayout:
+def _title_block(
+    title: str, subtitle: str, eyebrow: str = ""
+) -> QVBoxLayout:
     layout = QVBoxLayout()
     layout.setContentsMargins(0, 0, 0, 0)
     layout.setSpacing(3)
+    if eyebrow:
+        eyebrow_label = QLabel(eyebrow.upper())
+        eyebrow_label.setObjectName("PageEyebrow")
+        layout.addWidget(eyebrow_label)
     title_label = QLabel(title)
     title_label.setObjectName("PageTitle")
+    layout.addWidget(title_label)
     subtitle_label = QLabel(subtitle)
     subtitle_label.setObjectName("PageSubtitle")
     subtitle_label.setWordWrap(True)
-    layout.addWidget(title_label)
     layout.addWidget(subtitle_label)
     return layout
 
 
 def _page_header(
-    title: str, subtitle: str, actions: list[QWidget]
+    title: str, subtitle: str, actions: list[QWidget], eyebrow: str = ""
 ) -> QWidget:
     header = QWidget()
     layout = QHBoxLayout(header)
     layout.setContentsMargins(0, 0, 0, 0)
     layout.setSpacing(8)
-    layout.addLayout(_title_block(title, subtitle), 1)
+    layout.addLayout(_title_block(title, subtitle, eyebrow), 1)
     for action in actions:
         layout.addWidget(action)
     return header
@@ -81,50 +90,117 @@ def _card() -> tuple[QFrame, QVBoxLayout]:
     return card, layout
 
 
+class _MetricCard(QFrame):
+    """顶栏指标卡：标题、数值与说明，样式由主题令牌驱动。"""
+
+    def __init__(self, title: str, hint: str, icon_name: str, tone: str) -> None:
+        super().__init__()
+        self.setProperty("MetricCard", True)
+        self.setMinimumHeight(86)
+        layout = QVBoxLayout(self)
+        layout.setContentsMargins(16, 12, 16, 12)
+        layout.setSpacing(3)
+
+        top = QHBoxLayout()
+        top.setSpacing(6)
+        title_label = QLabel(title)
+        title_label.setProperty("MetricTitle", True)
+        top.addWidget(title_label, 1)
+        self.icon_label = QLabel()
+        self.icon_label.setProperty("MetricIcon", tone)
+        top.addWidget(self.icon_label, 0, Qt.AlignmentFlag.AlignRight)
+        layout.addLayout(top)
+
+        self.value_label = QLabel("0")
+        self.value_label.setProperty("MetricValue", True)
+        layout.addWidget(self.value_label)
+
+        hint_label = QLabel(hint)
+        hint_label.setProperty("MetricHint", True)
+        layout.addWidget(hint_label)
+        self._icon_name = icon_name
+
+    def set_value(self, value: str) -> None:
+        self.value_label.setText(value)
+
+    def apply_theme(self, tokens: ThemeTokens, tone: str) -> None:
+        color = {
+            "accent": tokens.accent_fg,
+            "success": tokens.success,
+            "warning": tokens.warning,
+            "info": tokens.info,
+        }.get(tone, tokens.text_secondary)
+        self.icon_label.setPixmap(icons.pixmap(self._icon_name, color, 16))
+
+
 class Sidebar(QWidget):
-    """左侧固定导航：品牌、页面入口与主题状态。"""
+    """左侧固定导航：品牌、页面入口、托盘状态与主题切换。"""
 
     page_selected = Signal(int)
+    theme_mode_requested = Signal(str)
 
     def __init__(self, parent=None) -> None:
         super().__init__(parent)
         self.setObjectName("Sidebar")
-        self.setFixedWidth(188)
+        self.setFixedWidth(232)
         self._tokens: ThemeTokens = LIGHT
         self._nav_buttons: list[QPushButton] = []
+        self._theme_buttons: dict[str, QPushButton] = {}
         self._nav_specs = (
-            ("rooms", "直播间"),
+            ("rooms", "主播监控"),
+            ("record", "录制任务"),
             ("history", "录制历史"),
-            ("history", "录制库"),
-            ("shield", "自动化"),
-            ("history", "统计"),
+            ("library", "录制库"),
+            ("automation", "自动化"),
+            ("stats", "统计"),
             ("logs", "运行日志"),
             ("settings", "设置"),
         )
 
-        layout = QVBoxLayout(self)
-        layout.setContentsMargins(14, 18, 14, 14)
-        layout.setSpacing(6)
+        # 内容放入滚动区：窗口高度接近最小值或高 DPI 放大时，
+        # 固定布局会被压缩导致托盘状态卡文字重叠，滚动可保持原始行高。
+        outer = QVBoxLayout(self)
+        outer.setContentsMargins(0, 0, 0, 0)
+        outer.setSpacing(0)
+        self._scroll = QScrollArea()
+        self._scroll.setObjectName("SidebarScroll")
+        self._scroll.setFrameShape(QFrame.Shape.NoFrame)
+        self._scroll.setWidgetResizable(True)
+        self._scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        self._scroll.setVerticalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAsNeeded)
+        content = QWidget()
+        content.setObjectName("SidebarContent")
+        self._scroll.setWidget(content)
+        outer.addWidget(self._scroll)
+
+        layout = QVBoxLayout(content)
+        layout.setContentsMargins(14, 20, 14, 14)
+        layout.setSpacing(5)
 
         brand = QWidget()
         brand_layout = QHBoxLayout(brand)
-        brand_layout.setContentsMargins(4, 0, 0, 0)
+        brand_layout.setContentsMargins(5, 0, 0, 0)
         brand_layout.setSpacing(10)
         logo = QLabel()
-        logo.setPixmap(icons.app_icon().pixmap(30, 30))
-        logo.setFixedSize(30, 30)
+        logo.setPixmap(icons.logo_pixmap(38))
+        logo.setFixedSize(38, 38)
         brand_layout.addWidget(logo)
         brand_text = QVBoxLayout()
-        brand_text.setSpacing(0)
+        brand_text.setSpacing(1)
         title = QLabel("抖音直播录制")
         title.setObjectName("BrandTitle")
-        subtitle = QLabel("Desktop Recorder")
+        subtitle = QLabel("DOUYIN LIVE RECORDER")
         subtitle.setObjectName("BrandSubtitle")
         brand_text.addWidget(title)
         brand_text.addWidget(subtitle)
         brand_layout.addLayout(brand_text, 1)
         layout.addWidget(brand)
-        layout.addSpacing(10)
+
+        layout.addSpacing(22)
+        section = QLabel("工作台")
+        section.setObjectName("SidebarSection")
+        layout.addWidget(section)
+        layout.addSpacing(6)
 
         self._group = QButtonGroup(self)
         self._group.setExclusive(True)
@@ -133,7 +209,6 @@ class Sidebar(QWidget):
             button.setCheckable(True)
             button.setProperty("nav", True)
             button.setIconSize(QSize(18, 18))
-            button.setMinimumHeight(38)
             button.setCursor(Qt.CursorShape.PointingHandCursor)
             button.clicked.connect(
                 lambda _checked=False, page=index: self.page_selected.emit(page)
@@ -143,22 +218,78 @@ class Sidebar(QWidget):
             layout.addWidget(button)
 
         layout.addStretch(1)
-        footer_divider = QFrame()
-        footer_divider.setObjectName("Divider")
-        footer_divider.setFixedHeight(1)
-        layout.addWidget(footer_divider)
-        layout.addSpacing(6)
-        self.theme_label = QLabel("外观：跟随系统")
-        self.theme_label.setObjectName("Muted")
-        self.theme_label.setWordWrap(True)
-        layout.addWidget(self.theme_label)
-        self.tray_label = QLabel("")
-        self.tray_label.setObjectName("Muted")
+
+        # 托盘状态卡（对应 BiliRecorder 的托盘状态卡片）
+        self.tray_card = QFrame()
+        self.tray_card.setObjectName("TrayCard")
+        tray_layout = QVBoxLayout(self.tray_card)
+        tray_layout.setContentsMargins(12, 11, 12, 11)
+        tray_layout.setSpacing(6)
+        tray_top = QHBoxLayout()
+        tray_top.setSpacing(7)
+        tray_icon = QLabel()
+        tray_icon.setPixmap(icons.pixmap("tray", LIGHT.text_secondary, 15))
+        self._tray_icon = tray_icon
+        tray_top.addWidget(tray_icon)
+        tray_title = QLabel("托盘状态")
+        tray_title.setObjectName("TrayCardTitle")
+        tray_top.addWidget(tray_title, 1)
+        self.tray_dot = QLabel()
+        self.tray_dot.setFixedSize(7, 7)
+        tray_top.addWidget(self.tray_dot)
+        tray_layout.addLayout(tray_top)
+        self.tray_label = QLabel("正在检查系统托盘…")
+        self.tray_label.setObjectName("TrayCardText")
         self.tray_label.setWordWrap(True)
-        self.tray_label.hide()
-        layout.addWidget(self.tray_label)
-        self.version_label = QLabel(f"v{__version__}")
-        self.version_label.setObjectName("Muted")
+        tray_layout.addWidget(self.tray_label)
+        self.tray_stats = QLabel("0 个录制 · 0 个监控")
+        self.tray_stats.setObjectName("TrayCardStats")
+        tray_layout.addWidget(self.tray_stats)
+        layout.addWidget(self.tray_card)
+        layout.addSpacing(10)
+
+        # 主题切换（跟随系统 / 浅色 / 深色）
+        theme_row = QHBoxLayout()
+        theme_row.setContentsMargins(4, 0, 4, 0)
+        theme_caption = QLabel("外观")
+        theme_caption.setObjectName("Muted")
+        theme_row.addWidget(theme_caption, 1)
+        switch = QFrame()
+        switch.setObjectName("ThemeSwitch")
+        switch_layout = QHBoxLayout(switch)
+        switch_layout.setContentsMargins(2, 2, 2, 2)
+        switch_layout.setSpacing(1)
+        theme_group = QButtonGroup(self)
+        theme_group.setExclusive(True)
+        for mode, icon_name, tooltip in (
+            ("system", "system", "跟随系统"),
+            ("light", "sun", "浅色"),
+            ("dark", "moon", "深色"),
+        ):
+            button = QPushButton()
+            button.setCheckable(True)
+            button.setProperty("theme", True)
+            button.setFixedSize(28, 24)
+            button.setIconSize(QSize(14, 14))
+            button.setToolTip(tooltip)
+            button.setCursor(Qt.CursorShape.PointingHandCursor)
+            button.clicked.connect(
+                lambda _checked=False, value=mode: self.theme_mode_requested.emit(
+                    value
+                )
+            )
+            theme_group.addButton(button)
+            self._theme_buttons[mode] = button
+            switch_layout.addWidget(button)
+        theme_row.addWidget(switch)
+        layout.addLayout(theme_row)
+        self.theme_label = QLabel("跟随系统")
+        self.theme_label.setObjectName("Muted")
+        self.theme_label.setAlignment(Qt.AlignmentFlag.AlignRight)
+        layout.addWidget(self.theme_label)
+        layout.addSpacing(4)
+        self.version_label = QLabel(f"v{__version__} · Windows 桌面")
+        self.version_label.setObjectName("SidebarVersion")
         layout.addWidget(self.version_label)
 
     def set_current(self, index: int) -> None:
@@ -166,12 +297,25 @@ class Sidebar(QWidget):
         if button is not None:
             button.setChecked(True)
 
+    def set_theme_mode(self, mode: str) -> None:
+        button = self._theme_buttons.get(mode)
+        if button is not None:
+            button.setChecked(True)
+
     def set_theme_note(self, text: str) -> None:
-        self.theme_label.setText(f"外观：{text}")
+        self.theme_label.setText(text)
 
     def set_tray_note(self, text: str) -> None:
-        self.tray_label.setText(text)
-        self.tray_label.setVisible(bool(text))
+        self.tray_label.setText(text or "系统托盘不可用")
+        self._apply_tray_dot()
+
+    def set_counts(self, monitoring: int, recording: int) -> None:
+        self.tray_stats.setText(f"{recording} 个录制 · {monitoring} 个监控")
+
+    def _apply_tray_dot(self) -> None:
+        available = "不可用" not in self.tray_label.text()
+        color = self._tokens.success if available else self._tokens.text_muted
+        self.tray_dot.setPixmap(icons.pixmap("record", color, 9))
 
     def set_theme_tokens(self, tokens: ThemeTokens) -> None:
         self._tokens = tokens
@@ -185,6 +329,24 @@ class Sidebar(QWidget):
                     18,
                 )
             )
+        for mode, icon_name in (
+            ("system", "system"),
+            ("light", "sun"),
+            ("dark", "moon"),
+        ):
+            button = self._theme_buttons.get(mode)
+            if button is not None:
+                button.setIcon(
+                    icons.stateful_icon(
+                        icon_name,
+                        tokens.text_muted,
+                        tokens.accent_fg,
+                        tokens.text_muted,
+                        14,
+                    )
+                )
+        self._tray_icon.setPixmap(icons.pixmap("tray", tokens.text_secondary, 15))
+        self._apply_tray_dot()
 
 
 class RoomsPage(QWidget):
@@ -205,28 +367,45 @@ class RoomsPage(QWidget):
         self._tokens: ThemeTokens = LIGHT
 
         layout = QVBoxLayout(self)
-        layout.setContentsMargins(24, 20, 24, 16)
-        layout.setSpacing(14)
+        layout.setContentsMargins(26, 22, 26, 18)
+        layout.setSpacing(16)
 
-        self.btn_add = QPushButton("添加直播间")
+        self.btn_add = QPushButton("添加主播")
         self.btn_add.setProperty("variant", "primary")
         self.btn_add.setCursor(Qt.CursorShape.PointingHandCursor)
         self.btn_open_dir = QPushButton("打开录制目录")
-        self.btn_open_dir.setProperty("variant", "ghost")
+        self.btn_open_dir.setProperty("variant", "secondary")
         self.btn_open_dir.setCursor(Qt.CursorShape.PointingHandCursor)
         layout.addWidget(
             _page_header(
-                "直播间",
-                "集中查看直播状态、监控与录制进度。",
+                "主播监控",
+                "集中查看主播直播状态、监控与录制进度；未配置 Cookie 也可匿名监控。",
                 [self.btn_open_dir, self.btn_add],
+                eyebrow="Live Monitor",
             )
         )
 
+        metrics_row = QHBoxLayout()
+        metrics_row.setSpacing(12)
+        self.metric_rooms = _MetricCard("监控中的主播", "正在轮询直播状态", "network", "accent")
+        self.metric_live = _MetricCard("正在直播", "最近一次解析确认开播", "play", "warning")
+        self.metric_recording = _MetricCard("正在录制", "含自动续录中的任务", "record", "success")
+        self.metric_total = _MetricCard("主播总数", "本地监控列表", "rooms", "info")
+        for card in (
+            self.metric_rooms,
+            self.metric_live,
+            self.metric_recording,
+            self.metric_total,
+        ):
+            metrics_row.addWidget(card, 1)
+        layout.addLayout(metrics_row)
+
         action_card, action_layout = _card()
+        action_card.setObjectName("ToolbarCard")
         action_row = QHBoxLayout()
         action_row.setContentsMargins(12, 8, 12, 8)
         action_row.setSpacing(8)
-        self.selection_label = QLabel("选择直播间后可执行操作")
+        self.selection_label = QLabel("选择主播后可执行操作")
         self.selection_label.setObjectName("Secondary")
         self.selection_label.setSizePolicy(
             QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred
@@ -279,7 +458,7 @@ class RoomsPage(QWidget):
         self._metrics_timer.setInterval(1000)
         self._metrics_timer.timeout.connect(self._refresh_metrics)
 
-        hint = QLabel("双击房间可编辑，右键查看更多操作。录制文件不会被自动删除。")
+        hint = QLabel("双击主播可编辑，右键查看更多操作。录制文件不会被自动删除。")
         hint.setObjectName("Muted")
         layout.addWidget(hint)
 
@@ -335,6 +514,15 @@ class RoomsPage(QWidget):
         """注入指标查询函数（通常是 RecordingService.metrics_snapshot）。"""
         self._metrics_provider = provider
         self._refresh_metrics()
+
+    def set_summary(
+        self, total: int, monitoring: int, live: int, recording: int
+    ) -> None:
+        """更新页面顶部四张指标卡。"""
+        self.metric_rooms.set_value(str(monitoring))
+        self.metric_live.set_value(str(live))
+        self.metric_recording.set_value(str(recording))
+        self.metric_total.set_value(str(total))
 
     def _refresh_metrics(self) -> None:
         room_id = self.room_list.selected_room_id()
@@ -410,6 +598,13 @@ class RoomsPage(QWidget):
         self.empty_state.set_theme_tokens(tokens)
         self.chk_auto_record.set_theme_tokens(tokens)
         self.metrics_panel.apply_theme(tokens)
+        for card, tone in (
+            (self.metric_rooms, "accent"),
+            (self.metric_live, "warning"),
+            (self.metric_recording, "success"),
+            (self.metric_total, "info"),
+        ):
+            card.apply_theme(tokens, tone)
         self.btn_add.setIcon(icons.icon("add", "#FFFFFF", 16))
         self.btn_open_dir.setIcon(icons.icon("folder", tokens.text_secondary, 16))
         self.btn_edit.setIcon(icons.icon("edit", tokens.text_secondary, 16))
@@ -433,6 +628,134 @@ class RoomsPage(QWidget):
         )
 
 
+class TasksPage(QWidget):
+    """录制任务页：实时展示正在写入的录制任务与健康状态（只读）。"""
+
+    refresh_requested = Signal()
+    open_dir_requested = Signal()
+    go_rooms_requested = Signal()
+
+    COLUMNS = (
+        "主播",
+        "房间号",
+        "状态",
+        "已录制（约）",
+        "本次写入",
+        "写入速度",
+        "健康",
+        "重试",
+        "文件",
+    )
+
+    def __init__(self, parent=None) -> None:
+        super().__init__(parent)
+        self._tokens: ThemeTokens = LIGHT
+        layout = QVBoxLayout(self)
+        layout.setContentsMargins(26, 22, 26, 18)
+        layout.setSpacing(16)
+
+        self.btn_refresh = QPushButton("刷新")
+        self.btn_refresh.setProperty("variant", "secondary")
+        self.btn_open_dir = QPushButton("打开录制目录")
+        self.btn_open_dir.setProperty("variant", "ghost")
+        for button in (self.btn_refresh, self.btn_open_dir):
+            button.setCursor(Qt.CursorShape.PointingHandCursor)
+        layout.addWidget(
+            _page_header(
+                "录制任务",
+                "实时查看正在写入的录制任务；重连与写盘异常会在此直接标记。",
+                [self.btn_open_dir, self.btn_refresh],
+                eyebrow="Live Tasks",
+            )
+        )
+
+        metrics_row = QHBoxLayout()
+        metrics_row.setSpacing(12)
+        self.metric_count = _MetricCard(
+            "活动任务", "正在录制或自动重连", "record", "accent"
+        )
+        self.metric_bytes = _MetricCard(
+            "本次写入", "所有活动任务合计", "disk", "info"
+        )
+        self.metric_speed = _MetricCard(
+            "平均写入速度", "按活动任务计算", "network", "success"
+        )
+        for card in (self.metric_count, self.metric_bytes, self.metric_speed):
+            metrics_row.addWidget(card, 1)
+        layout.addLayout(metrics_row)
+
+        content_card, content_layout = _card()
+        self.table = QTableWidget(0, len(self.COLUMNS))
+        self.table.setHorizontalHeaderLabels(self.COLUMNS)
+        style_history_table(self.table)
+        # style_history_table 默认隐藏首列 ID；任务页首列是主播，需要恢复显示。
+        self.table.setColumnHidden(0, False)
+        self.table.horizontalHeader().setSectionResizeMode(
+            0, QHeaderView.ResizeMode.Stretch
+        )
+        self.table.horizontalHeader().setSectionResizeMode(
+            len(self.COLUMNS) - 1, QHeaderView.ResizeMode.Stretch
+        )
+        self.table.verticalHeader().setDefaultSectionSize(46)
+        self.empty_state = EmptyState(
+            "当前没有录制任务",
+            "在主播监控页开始录制后，这里会显示实时写入状态、速度与文件。",
+            action_text="前往主播监控",
+            action_icon="rooms",
+            icon_name="record",
+        )
+        self.stack = QStackedWidget()
+        self.stack.addWidget(self.table)
+        self.stack.addWidget(self.empty_state)
+        content_layout.addWidget(self.stack)
+        layout.addWidget(content_card, 1)
+
+        hint = QLabel("“已录制”按分段估算；停止录制前会要求确认，已完成文件会保留。")
+        hint.setObjectName("Muted")
+        layout.addWidget(hint)
+
+        self.btn_refresh.clicked.connect(self.refresh_requested.emit)
+        self.btn_open_dir.clicked.connect(self.open_dir_requested.emit)
+        self.empty_state.action_requested.connect(self.go_rooms_requested.emit)
+
+    def set_rows(self, rows: list[dict]) -> None:
+        self.table.setRowCount(len(rows))
+        for row_index, row in enumerate(rows):
+            values = (
+                row.get("display_name") or "（未命名）",
+                row.get("web_rid") or "—",
+                row.get("status") or "—",
+                row.get("duration") or "—",
+                row.get("session_bytes_text") or "—",
+                row.get("speed_text") or "—",
+                row.get("health") or "—",
+                row.get("attempts") or "—",
+                row.get("file_path") or "—",
+            )
+            for column, text in enumerate(values):
+                item = QTableWidgetItem(text)
+                item.setToolTip(text)
+                self.table.setItem(row_index, column, item)
+        self.stack.setCurrentWidget(self.table if rows else self.empty_state)
+
+    def set_summary(self, count: int, total_bytes: str, speed: str) -> None:
+        self.metric_count.set_value(str(count))
+        self.metric_bytes.set_value(total_bytes)
+        self.metric_speed.set_value(speed)
+
+    def set_theme_tokens(self, tokens: ThemeTokens) -> None:
+        self._tokens = tokens
+        self.empty_state.set_theme_tokens(tokens)
+        self.btn_refresh.setIcon(icons.icon("refresh", tokens.text_secondary, 16))
+        self.btn_open_dir.setIcon(icons.icon("folder", tokens.text_secondary, 16))
+        for card, tone in (
+            (self.metric_count, "accent"),
+            (self.metric_bytes, "info"),
+            (self.metric_speed, "success"),
+        ):
+            card.apply_theme(tokens, tone)
+
+
 class HistoryPage(QWidget):
     """录制历史页（只读）。"""
 
@@ -447,11 +770,11 @@ class HistoryPage(QWidget):
         self._tokens: ThemeTokens = LIGHT
 
         layout = QVBoxLayout(self)
-        layout.setContentsMargins(24, 20, 24, 16)
-        layout.setSpacing(14)
+        layout.setContentsMargins(26, 22, 26, 18)
+        layout.setSpacing(16)
 
         self.btn_refresh = QPushButton("刷新")
-        self.btn_refresh.setProperty("variant", "ghost")
+        self.btn_refresh.setProperty("variant", "secondary")
         self.btn_open_dir = QPushButton("打开录制目录")
         self.btn_open_dir.setProperty("variant", "ghost")
         for button in (self.btn_refresh, self.btn_open_dir):
@@ -461,11 +784,12 @@ class HistoryPage(QWidget):
                 "录制历史",
                 "只读展示录制记录；不会自动删除或移动任何文件。",
                 [self.btn_open_dir, self.btn_refresh],
+                eyebrow="Recording History",
             )
         )
 
         self.summary_label = QLabel("暂无记录")
-        self.summary_label.setObjectName("Secondary")
+        self.summary_label.setObjectName("CardHint")
         layout.addWidget(self.summary_label)
 
         content_card, content_layout = _card()
@@ -551,8 +875,8 @@ class LogsPage(QWidget):
         self._tokens: ThemeTokens = LIGHT
 
         layout = QVBoxLayout(self)
-        layout.setContentsMargins(24, 20, 24, 16)
-        layout.setSpacing(14)
+        layout.setContentsMargins(26, 22, 26, 18)
+        layout.setSpacing(16)
 
         self.btn_clear = QPushButton("清空显示")
         self.btn_clear.setProperty("variant", "ghost")
@@ -563,29 +887,101 @@ class LogsPage(QWidget):
         layout.addWidget(
             _page_header(
                 "运行日志",
-                "按时间查看监控与录制日志；警告和错误会以颜色区分。",
+                "实时查看监控与录制日志；敏感 Cookie 与令牌在写入前已脱敏。",
                 [self.btn_open_dir, self.btn_clear],
+                eyebrow="Diagnostics",
             )
         )
 
+        summary_row = QHBoxLayout()
+        summary_row.setSpacing(18)
+        self.count_total = QLabel("0 条")
+        self.count_warning = QLabel("0 警告")
+        self.count_error = QLabel("0 错误")
+        self.count_total.setObjectName("Secondary")
+        self.count_warning.setObjectName("WarningLabel")
+        self.count_error.setObjectName("ErrorLabel")
+        for label in (self.count_total, self.count_warning, self.count_error):
+            summary_row.addWidget(label)
+        summary_row.addSpacing(12)
+        self.level_filter = QComboBox()
+        self.level_filter.addItem("全部级别", 0)
+        self.level_filter.addItem("仅警告与错误", 2)
+        self.level_filter.addItem("仅错误", 3)
+        self.level_filter.setFixedWidth(136)
+        summary_row.addWidget(self.level_filter)
+        summary_row.addStretch(1)
+        self.btn_copy_errors = QPushButton("复制错误")
+        self.btn_copy_errors.setProperty("variant", "secondary")
+        self.btn_copy_errors.setCursor(Qt.CursorShape.PointingHandCursor)
+        summary_row.addWidget(self.btn_copy_errors)
+        self.copy_hint = QLabel("")
+        self.copy_hint.setObjectName("SuccessLabel")
+        summary_row.addWidget(self.copy_hint)
+        layout.addLayout(summary_row)
+
         content_card, content_layout = _card()
         content_layout.setContentsMargins(10, 10, 10, 10)
+        content_layout.setSpacing(8)
+        log_header = QHBoxLayout()
+        log_header.setContentsMargins(4, 0, 4, 2)
+        log_header.setSpacing(5)
+        for dot_color in ("#F87171", "#F0B429", "#3DDC97"):
+            dot = QLabel()
+            dot.setFixedSize(7, 7)
+            dot.setStyleSheet(
+                f"background:{dot_color};border-radius:3px;"
+            )
+            log_header.addWidget(dot)
+        log_title = QLabel("实时日志")
+        log_title.setObjectName("CardHint")
+        log_header.addSpacing(6)
+        log_header.addWidget(log_title)
+        log_header.addStretch(1)
+        self.log_meta = QLabel("上限 500 行 · 仅本机")
+        self.log_meta.setObjectName("Muted")
+        log_header.addWidget(self.log_meta)
+        content_layout.addLayout(log_header)
         self.log_widget = LogWidget()
-        content_layout.addWidget(self.log_widget)
+        content_layout.addWidget(self.log_widget, 1)
         layout.addWidget(content_card, 1)
 
-        hint = QLabel("日志显示上限 500 行，完整日志保存在数据目录的 logs 文件夹。")
+        hint = QLabel("完整日志保存在数据目录的 logs 文件夹，可用“打开日志目录”查看。")
         hint.setObjectName("Muted")
         layout.addWidget(hint)
 
         self.btn_clear.clicked.connect(self.log_widget.clear_log)
         self.btn_open_dir.clicked.connect(self.open_dir_requested.emit)
+        self.level_filter.currentIndexChanged.connect(self._on_filter_changed)
+        self.btn_copy_errors.clicked.connect(self._copy_errors)
+        self.log_widget.stats_changed.connect(self._refresh_counts)
+        self._refresh_counts()
+
+    def _on_filter_changed(self, _index: int) -> None:
+        self.log_widget.set_level_filter(int(self.level_filter.currentData() or 0))
+
+    def _refresh_counts(self) -> None:
+        info, warning, error = self.log_widget.counts()
+        total = info + warning + error
+        self.count_total.setText(f"{total} 条")
+        self.count_warning.setText(f"{warning} 警告")
+        self.count_error.setText(f"{error} 错误")
+
+    def _copy_errors(self) -> None:
+        text = self.log_widget.error_text()
+        if not text:
+            self.copy_hint.setText("暂无错误")
+            return
+        QApplication.clipboard().setText(text)
+        self.copy_hint.setText("已复制错误")
+        QTimer.singleShot(2500, lambda: self.copy_hint.setText(""))
 
     def set_theme_tokens(self, tokens: ThemeTokens) -> None:
         self._tokens = tokens
         self.log_widget.set_theme_tokens(tokens)
         self.btn_clear.setIcon(icons.icon("delete", tokens.text_secondary, 16))
         self.btn_open_dir.setIcon(icons.icon("folder", tokens.text_secondary, 16))
+        self.btn_copy_errors.setIcon(icons.icon("copy", tokens.text_secondary, 16))
 
 
 class SettingsPage(QWidget):
@@ -611,8 +1007,8 @@ class SettingsPage(QWidget):
         self._tokens: ThemeTokens = LIGHT
 
         layout = QVBoxLayout(self)
-        layout.setContentsMargins(24, 20, 24, 16)
-        layout.setSpacing(14)
+        layout.setContentsMargins(26, 22, 26, 18)
+        layout.setSpacing(16)
 
         self.btn_save = QPushButton("保存设置")
         self.btn_save.setProperty("variant", "primary")
@@ -620,8 +1016,9 @@ class SettingsPage(QWidget):
         layout.addWidget(
             _page_header(
                 "设置",
-                "常规、录制、存储、外观与账户配置。",
+                "外观、录制、存储、账户与运行环境；修改后立即保存到本地数据库。",
                 [self.btn_save],
+                eyebrow="Settings",
             )
         )
 

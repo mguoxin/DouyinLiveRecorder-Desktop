@@ -132,18 +132,23 @@ class StatsPage(QWidget):
         self._exporter: Optional[_ExportWorker] = None
 
         layout = QVBoxLayout(self)
-        layout.setContentsMargins(24, 20, 24, 20)
-        layout.setSpacing(12)
+        layout.setContentsMargins(26, 22, 26, 18)
+        layout.setSpacing(16)
 
         header = QHBoxLayout()
         title_box = QVBoxLayout()
+        title_box.setSpacing(2)
+        eyebrow = QLabel("STATISTICS")
+        eyebrow.setObjectName("PageEyebrow")
         title = QLabel("统计")
         title.setObjectName("PageTitle")
         subtitle = QLabel(
             f"版本 {__version__} · Schema {service.schema_version} · "
             "录制成功率、容量构成、主播录制与进程资源（只读统计）"
         )
-        subtitle.setObjectName("Muted")
+        subtitle.setObjectName("PageSubtitle")
+        subtitle.setWordWrap(True)
+        title_box.addWidget(eyebrow)
         title_box.addWidget(title)
         title_box.addWidget(subtitle)
         header.addLayout(title_box, 1)

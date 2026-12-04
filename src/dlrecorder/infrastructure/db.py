@@ -24,7 +24,7 @@ from ..domain.recording_query import RecordingQuery
 from ..domain.states import RoomState
 
 
-SCHEMA_VERSION = 4
+SCHEMA_VERSION = 5
 
 logger = logging.getLogger(__name__)
 
@@ -159,6 +159,7 @@ class Database:
                     web_rid TEXT NOT NULL UNIQUE,
                     display_name TEXT NOT NULL DEFAULT '',
                     anchor_id TEXT NOT NULL DEFAULT '',
+                    nickname TEXT NOT NULL DEFAULT '',
                     enabled INTEGER NOT NULL DEFAULT 1,
                     created_at TEXT NOT NULL,
                     updated_at TEXT NOT NULL
@@ -429,6 +430,9 @@ class Database:
             elif version == 3:
                 self._migrate_v3_to_v4(cur)
                 version = 4
+            elif version == 4:
+                self._migrate_v4_to_v5(cur)
+                version = 5
             else:
                 raise ValueError(f"不支持的迁移源版本: {version}")
 
@@ -1209,15 +1213,134 @@ class Database:
         if violations:
             raise RuntimeError(f"外键完整性检查失败: {violations}")
 
+    def _migrate_v4_to_v5(self, cur: sqlite3.Cursor) -> None:
+        """V4→V5：rooms 增加独立昵称字段（纯增量，事务内完成并校验）。"""
+        conn = cur.connection
+        backup_path: Optional[Path] = None
+        stage = "检查事务状态"
+        commit_attempted = False
+        try:
+            if conn.in_transaction:
+                raise RuntimeError("迁移前存在未提交事务")
+            stage = "获取数据库写锁"
+            cur.execute("BEGIN IMMEDIATE")
+
+            row = cur.execute("SELECT MAX(version) AS v FROM schema_version").fetchone()
+            current = row["v"] if row and row["v"] is not None else 0
+            if current >= 5:
+                conn.rollback()
+                return
+
+            stage = "SQLite Online Backup API 一致性备份"
+            backup_path = self._create_migration_backup(4, 5)
+            logger.info("V4→V5 迁移备份已创建并验证: %s", backup_path)
+
+            expected_counts = {
+                table: cur.execute(f"SELECT COUNT(*) FROM {table}").fetchone()[0]
+                for table in ("rooms", "monitor_sessions", "recordings", "settings")
+            }
+
+            stage = "为 rooms 增加昵称字段"
+            existing_columns = {
+                info["name"]
+                for info in cur.execute("PRAGMA table_info(rooms)").fetchall()
+            }
+            if "nickname" not in existing_columns:
+                cur.execute(
+                    "ALTER TABLE rooms ADD COLUMN nickname TEXT NOT NULL DEFAULT ''"
+                )
+
+            stage = "更新 Schema 版本"
+            self._set_schema_version(cur, 5)
+            stage = "验证 V5 数据与结构"
+            self._verify_v5_migration(cur, expected_counts)
+            stage = "提交 V5 迁移事务"
+            commit_attempted = True
+            conn.commit()
+        except Exception as exc:
+            if conn.in_transaction:
+                try:
+                    conn.rollback()
+                except Exception as rollback_error:
+                    logger.critical(
+                        "V4→V5 迁移失败且回滚失败，阶段=%s，备份=%s；"
+                        "必须保留现场并人工恢复",
+                        stage,
+                        backup_path,
+                        exc_info=True,
+                    )
+                    raise RuntimeError("迁移失败且回滚失败，禁止继续操作") from rollback_error
+                logger.exception(
+                    "V4→V5 迁移失败，阶段=%s，异常=%s，备份=%s；原数据库事务已回滚",
+                    stage,
+                    exc,
+                    backup_path,
+                )
+                raise
+            if commit_attempted:
+                logger.critical(
+                    "V4→V5 迁移提交调用异常，阶段=%s，备份=%s；"
+                    "连接已无活动事务，提交结果无法确认，禁止继续操作",
+                    stage,
+                    backup_path,
+                    exc_info=True,
+                )
+                self.close()
+                raise RuntimeError("迁移提交结果不确定，禁止继续操作") from exc
+            logger.exception(
+                "V4→V5 迁移在提交前失败，阶段=%s，异常=%s，备份=%s；"
+                "当前无活动事务，无需回滚",
+                stage,
+                exc,
+                backup_path,
+            )
+            raise
+        logger.info("V4→V5 数据库迁移完成，备份保留于: %s", backup_path)
+
+    @staticmethod
+    def _verify_v5_migration(
+        cur: sqlite3.Cursor,
+        expected_counts: dict[str, Any],
+    ) -> None:
+        version = cur.execute("SELECT MAX(version) FROM schema_version").fetchone()[0]
+        if version != 5:
+            raise RuntimeError(f"Schema 版本错误: {version}")
+
+        columns = {
+            row["name"]: row for row in cur.execute("PRAGMA table_info(rooms)").fetchall()
+        }
+        if "nickname" not in columns:
+            raise RuntimeError("rooms 缺少昵称字段: nickname")
+        if not columns["nickname"]["notnull"]:
+            raise RuntimeError("rooms.nickname 必须为 NOT NULL")
+        if str(columns["nickname"]["dflt_value"]).strip("'\"") != "":
+            raise RuntimeError("rooms.nickname 默认值必须为空字符串")
+
+        for table, expected in expected_counts.items():
+            actual = cur.execute(f"SELECT COUNT(*) FROM {table}").fetchone()[0]
+            if actual != expected:
+                raise RuntimeError(f"{table} 迁移后记录数不一致: {actual} != {expected}")
+
+        violations = cur.execute("PRAGMA foreign_key_check").fetchall()
+        if violations:
+            raise RuntimeError(f"外键完整性检查失败: {violations}")
+
     # ---------- rooms ----------
-    def add_room(self, web_rid: str, display_name: str = "", anchor_id: str = "") -> int:
+    def add_room(
+        self,
+        web_rid: str,
+        display_name: str = "",
+        anchor_id: str = "",
+        nickname: str = "",
+    ) -> int:
         now = _now_iso()
         with self._lock:
             cur = self._get_conn().cursor()
             cur.execute(
-                "INSERT INTO rooms(web_rid, display_name, anchor_id, enabled, created_at, updated_at)"
-                " VALUES (?, ?, ?, 1, ?, ?)",
-                (web_rid, display_name, anchor_id, now, now),
+                "INSERT INTO rooms(web_rid, display_name, anchor_id, nickname,"
+                " enabled, created_at, updated_at)"
+                " VALUES (?, ?, ?, ?, 1, ?, ?)",
+                (web_rid, display_name, anchor_id, nickname, now, now),
             )
             return int(cur.lastrowid)
 
@@ -1241,6 +1364,7 @@ class Database:
         *,
         web_rid: Optional[str] = None,
         display_name: Optional[str] = None,
+        nickname: Optional[str] = None,
     ) -> None:
         """更新房间基础信息；房间不存在时抛 KeyError，ID 冲突由 SQLite 抛出。"""
         updates: list[str] = []
@@ -1251,6 +1375,9 @@ class Database:
         if display_name is not None:
             updates.append("display_name=?")
             params.append(display_name)
+        if nickname is not None:
+            updates.append("nickname=?")
+            params.append(nickname)
         if not updates:
             return
         updates.append("updated_at=?")
@@ -1268,7 +1395,8 @@ class Database:
         with self._lock:
             cur = self._get_conn().cursor()
             rows = cur.execute(
-                "SELECT id, web_rid, display_name, anchor_id, enabled FROM rooms ORDER BY id"
+                "SELECT id, web_rid, display_name, anchor_id, nickname, enabled"
+                " FROM rooms ORDER BY id"
             ).fetchall()
         rooms: list[Room] = []
         for r in rows:
@@ -1278,6 +1406,7 @@ class Database:
                     web_rid=r["web_rid"],
                     display_name=r["display_name"],
                     anchor_id=r["anchor_id"],
+                    nickname=r["nickname"],
                     enabled=bool(r["enabled"]),
                     state=RoomState(),
                 )
@@ -1288,7 +1417,8 @@ class Database:
         with self._lock:
             cur = self._get_conn().cursor()
             row = cur.execute(
-                "SELECT id, web_rid, display_name, anchor_id, enabled FROM rooms WHERE id=?",
+                "SELECT id, web_rid, display_name, anchor_id, nickname, enabled"
+                " FROM rooms WHERE id=?",
                 (room_id,),
             ).fetchone()
         if row is None:
@@ -1298,6 +1428,7 @@ class Database:
             web_rid=row["web_rid"],
             display_name=row["display_name"],
             anchor_id=row["anchor_id"],
+            nickname=row["nickname"],
             enabled=bool(row["enabled"]),
             state=RoomState(),
         )

@@ -237,19 +237,23 @@ class AutomationPage(QWidget):
         self._rule_ids: list[int] = []
 
         layout = QVBoxLayout(self)
-        layout.setContentsMargins(24, 20, 24, 20)
-        layout.setSpacing(12)
+        layout.setContentsMargins(26, 22, 26, 18)
+        layout.setSpacing(16)
 
         header = QHBoxLayout()
         title_box = QVBoxLayout()
+        title_box.setSpacing(2)
+        eyebrow = QLabel("AUTOMATION")
+        eyebrow.setObjectName("PageEyebrow")
         title = QLabel("自动化")
         title.setObjectName("PageTitle")
         subtitle = QLabel(
             "按直播间设置定时监控/录制、磁盘预警、自动归档与录制后处理；"
             "规则在后台执行并保留历史"
         )
-        subtitle.setObjectName("Muted")
+        subtitle.setObjectName("PageSubtitle")
         subtitle.setWordWrap(True)
+        title_box.addWidget(eyebrow)
         title_box.addWidget(title)
         title_box.addWidget(subtitle)
         header.addLayout(title_box, 1)

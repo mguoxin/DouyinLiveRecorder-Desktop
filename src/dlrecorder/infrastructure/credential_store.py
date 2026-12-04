@@ -14,6 +14,7 @@ from __future__ import annotations
 import logging
 import os
 import sys
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Optional
 
@@ -113,6 +114,25 @@ def _unprotect(data: bytes) -> bytes:
         _kernel32.LocalFree(output_blob.pbData)
 
 
+class CredentialError(ValueError):
+    """凭据读取/解密失败。``kind`` 用于状态展示，消息不包含 Cookie 内容。"""
+
+    def __init__(self, kind: str, message: str) -> None:
+        super().__init__(message)
+        self.kind = kind
+
+
+@dataclass(frozen=True)
+class CredentialStatus:
+    """Cookie 的实际可用状态，供设置界面与解析器共同使用。"""
+
+    state: str
+    message: str
+    configured: bool
+    usable: bool
+    length: int = 0
+
+
 class CredentialStore:
     """Cookie 的加密读写。任何方法都不会返回或记录明文的副本到日志。"""
 
@@ -128,7 +148,56 @@ class CredentialStore:
         return _IS_WINDOWS
 
     def has_cookie(self) -> bool:
-        return self._path.is_file() and self._path.stat().st_size > len(_MAGIC)
+        try:
+            return self._path.is_file() and self._path.stat().st_size > len(_MAGIC)
+        except OSError:
+            return False
+
+    def status(self) -> CredentialStatus:
+        """区分未配置、格式错误、读取失败、解密失败与正常加载。"""
+        if not self.supported:
+            return CredentialStatus(
+                "unsupported",
+                "当前平台不支持安全凭据存储（仅支持 Windows DPAPI）",
+                False,
+                False,
+            )
+        try:
+            if not self._path.is_file():
+                return CredentialStatus(
+                    "not_configured", "未配置（匿名访问）", False, False
+                )
+            size = self._path.stat().st_size
+        except OSError:
+            logger.warning("读取加密 Cookie 失败 kind=read_failed")
+            return CredentialStatus(
+                "read_failed",
+                "已保存但读取失败（请检查文件权限）",
+                True,
+                False,
+            )
+        if size <= len(_MAGIC):
+            return CredentialStatus(
+                "invalid_format",
+                "已保存但文件格式不正确（请重新导入）",
+                True,
+                False,
+            )
+        try:
+            cookie = self.load_cookie()
+        except CredentialError as exc:
+            return CredentialStatus(exc.kind, str(exc), True, False)
+        if cookie is None:
+            return CredentialStatus(
+                "not_configured", "未配置（匿名访问）", False, False
+            )
+        return CredentialStatus(
+            "loaded",
+            f"已配置且可用（加密保存，{len(cookie)} 字符）",
+            True,
+            True,
+            len(cookie),
+        )
 
     def save_cookie(self, cookie: str) -> None:
         text = (cookie or "").strip()
@@ -146,36 +215,37 @@ class CredentialStore:
             raw = self._path.read_bytes()
         except FileNotFoundError:
             return None
-        except OSError as e:
-            logger.warning("读取加密 Cookie 失败: %s", e)
-            return None
+        except OSError:
+            logger.warning("读取加密 Cookie 失败 kind=read_failed")
+            raise CredentialError(
+                "read_failed", "已保存但读取失败（请检查文件权限）"
+            ) from None
         if not raw.startswith(_MAGIC):
-            logger.warning("加密 Cookie 文件格式不正确，本次按未配置处理")
-            return None
+            logger.warning("加密 Cookie 文件格式不正确 kind=invalid_format")
+            raise CredentialError(
+                "invalid_format", "已保存但文件格式不正确（请重新导入）"
+            )
         try:
             return _unprotect(raw[len(_MAGIC):]).decode("utf-8")
-        except (OSError, RuntimeError, UnicodeDecodeError) as e:
-            logger.warning("解密 Cookie 失败（可能由其他用户或机器创建）: %s", e)
-            return None
+        except (OSError, RuntimeError, UnicodeDecodeError):
+            logger.warning("解密 Cookie 失败 kind=decrypt_failed")
+            raise CredentialError(
+                "decrypt_failed", "已保存但无法解密（请重新导入或清除）"
+            ) from None
 
     def clear_cookie(self) -> None:
         try:
             self._path.unlink()
         except FileNotFoundError:
             return
-        except OSError as e:
-            logger.warning("删除加密 Cookie 失败: %s", e)
+        except OSError:
+            logger.warning("删除加密 Cookie 失败 kind=delete_failed")
             raise
         logger.info("抖音 Cookie 已删除")
 
     def describe(self) -> str:
         """返回可展示的状态文本，不包含任何 Cookie 内容。"""
-        if not self.has_cookie():
-            return "未配置（匿名访问）"
-        cookie = self.load_cookie()
-        if cookie is None:
-            return "已保存但无法解密（请重新导入）"
-        return f"已配置（加密保存，{len(cookie)} 字符）"
+        return self.status().message
 
 
-__all__ = ["CredentialStore"]
+__all__ = ["CredentialError", "CredentialStatus", "CredentialStore"]

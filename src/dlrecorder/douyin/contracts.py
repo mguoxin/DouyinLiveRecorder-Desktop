@@ -120,4 +120,5 @@ def validate_parse_detail(
         result=ParseResult.SUCCESS,
         status=status,
         stream_url=stream_url,
+        anchor_name=getattr(detail, "anchor_name", ""),
     )

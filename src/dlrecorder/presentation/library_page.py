@@ -11,18 +11,21 @@ from PySide6.QtCore import Qt, QUrl, Signal
 from PySide6.QtGui import QDesktopServices, QPixmap
 from PySide6.QtWidgets import (
     QAbstractItemView,
+    QApplication,
     QComboBox,
     QDialog,
     QDialogButtonBox,
     QFileDialog,
     QFormLayout,
     QFrame,
+    QGridLayout,
     QHBoxLayout,
     QHeaderView,
     QLabel,
     QLineEdit,
     QListWidget,
     QListWidgetItem,
+    QMenu,
     QMessageBox,
     QPlainTextEdit,
     QPushButton,
@@ -40,7 +43,9 @@ from ..application.recording_library_service import (
 )
 from ..domain.recording_query import RecordingQuery
 from ..infrastructure.safe_fileops import SafeFileOpsError
+from . import icons
 from .theme import ThemeTokens
+from .widgets import _format_time
 
 logger = logging.getLogger(__name__)
 
@@ -270,15 +275,24 @@ class LibraryPage(QWidget):
         self._tokens: Optional[ThemeTokens] = None
 
         layout = QVBoxLayout(self)
-        layout.setContentsMargins(24, 20, 24, 16)
-        layout.setSpacing(12)
+        layout.setContentsMargins(26, 22, 26, 18)
+        layout.setSpacing(16)
 
         header = QHBoxLayout()
         header.setSpacing(8)
+        heading = QVBoxLayout()
+        heading.setSpacing(2)
+        eyebrow = QLabel("RECORDING LIBRARY")
+        eyebrow.setObjectName("PageEyebrow")
         title = QLabel("录制库")
         title.setObjectName("PageTitle")
-        header.addWidget(title)
-        header.addStretch(1)
+        subtitle = QLabel("检索、筛选、容量统计与一致性检查；删除操作始终需要确认。")
+        subtitle.setObjectName("PageSubtitle")
+        subtitle.setWordWrap(True)
+        heading.addWidget(eyebrow)
+        heading.addWidget(title)
+        heading.addWidget(subtitle)
+        header.addLayout(heading, 1)
         self.btn_refresh = QPushButton("刷新")
         self.btn_scan = QPushButton("一致性检查")
         self.btn_open_dir = QPushButton("打开所在目录")
@@ -288,17 +302,25 @@ class LibraryPage(QWidget):
         self.btn_profile = QPushButton("主播档案…")
         self.btn_delete = QPushButton("删除所选…")
         self.btn_delete.setProperty("variant", "danger")
-        for button in (
-            self.btn_refresh,
-            self.btn_scan,
-            self.btn_open_dir,
-            self.btn_open_file,
-            self.btn_favorite,
-            self.btn_tags,
-            self.btn_profile,
-            self.btn_delete,
-        ):
+        for button in (self.btn_refresh, self.btn_scan, self.btn_open_dir):
             header.addWidget(button)
+        # 低频操作收进“更多”菜单，避免 1024 宽度下工具栏溢出。
+        self.btn_more = QPushButton("更多")
+        more_menu = QMenu(self.btn_more)
+        for button, icon_name in (
+            (self.btn_open_file, "external"),
+            (self.btn_favorite, "check"),
+            (self.btn_tags, "edit"),
+            (self.btn_profile, "file"),
+            (self.btn_delete, "delete"),
+        ):
+            action = more_menu.addAction(button.text())
+            action.setIcon(icons.icon(icon_name, "#A8B6CA", 15))
+            action.triggered.connect(button.click)
+            button.setParent(self)
+            button.hide()
+        self.btn_more.setMenu(more_menu)
+        header.addWidget(self.btn_more)
         layout.addLayout(header)
 
         filters = QFrame()
@@ -359,18 +381,25 @@ class LibraryPage(QWidget):
         date_row.addWidget(QLabel("至"))
         date_row.addWidget(self.date_to_edit)
         date_row.addStretch(1)
-        status_row = QHBoxLayout()
-        status_row.setSpacing(8)
-        status_row.addWidget(self.status_combo)
-        status_row.addWidget(self.archive_combo)
-        status_row.addWidget(self.favorite_combo)
-        status_row.addWidget(self.tag_combo)
-        status_row.addWidget(self.sort_combo)
-        status_row.addStretch(1)
+        # 筛选控件按可用宽度自动换行：高 DPI 小屏（约 960 逻辑宽）时
+        # 5 个下拉框单行会超出可视区，改为两行排列，避免出现横向滚动或裁切。
+        self._filter_widget = QWidget()
+        self._filter_grid = QGridLayout(self._filter_widget)
+        self._filter_grid.setContentsMargins(0, 0, 0, 0)
+        self._filter_grid.setSpacing(8)
+        self._filter_combos = [
+            self.status_combo,
+            self.archive_combo,
+            self.favorite_combo,
+            self.tag_combo,
+            self.sort_combo,
+        ]
+        self._filter_columns = 0
+        self._set_filter_columns(self._preferred_filter_columns())
 
         form.addRow("关键字", keyword_row)
         form.addRow("录制日期", date_row)
-        form.addRow("筛选", status_row)
+        form.addRow("筛选", self._filter_widget)
         layout.addWidget(filters)
 
         self.summary_label = QLabel("")
@@ -381,19 +410,20 @@ class LibraryPage(QWidget):
         self.table = QTableWidget(0, len(COLUMNS))
         self.table.setHorizontalHeaderLabels(COLUMNS)
         self.table.verticalHeader().setVisible(False)
+        self.table.verticalHeader().setDefaultSectionSize(44)
         self.table.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectRows)
         self.table.setSelectionMode(QAbstractItemView.SelectionMode.ExtendedSelection)
         self.table.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
-        self.table.setAlternatingRowColors(True)
+        self.table.setAlternatingRowColors(False)
+        self.table.horizontalHeader().setFixedHeight(38)
         header_view = self.table.horizontalHeader()
         header_view.setSectionResizeMode(QHeaderView.ResizeMode.ResizeToContents)
-        # 主播名称与文件路径可能很长：让这两列吸收剩余宽度并省略显示，
-        # 避免内容撑宽表格，在 1280 等常见宽度下出现横向溢出。
+        # 主播名称吸收剩余宽度并省略显示；房间号、归档与完整路径在右侧详情中查看，
+        # 避免 1024 宽度下出现横向滚动。
         header_view.setSectionResizeMode(1, QHeaderView.ResizeMode.Stretch)
-        header_view.setSectionResizeMode(
-            len(COLUMNS) - 1, QHeaderView.ResizeMode.Stretch
-        )
         header_view.setStretchLastSection(False)
+        for column in (0, 2, 7, 9):
+            self.table.setColumnHidden(column, True)
         self.table.setTextElideMode(Qt.TextElideMode.ElideRight)
         self.table.setHorizontalScrollMode(
             QAbstractItemView.ScrollMode.ScrollPerPixel
@@ -405,15 +435,15 @@ class LibraryPage(QWidget):
 
         detail = QFrame()
         detail.setObjectName("Card")
-        detail.setMinimumWidth(232)
-        detail.setMaximumWidth(300)
+        detail.setMinimumWidth(220)
+        detail.setMaximumWidth(260)
         detail_layout = QVBoxLayout(detail)
         detail_layout.setContentsMargins(14, 12, 14, 12)
         detail_layout.setSpacing(8)
         self.preview_label = QLabel("暂无封面")
         self.preview_label.setObjectName("Preview")
         self.preview_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        self.preview_label.setFixedSize(240, 135)
+        self.preview_label.setFixedSize(200, 113)
         self.preview_label.setWordWrap(True)
         detail_layout.addWidget(self.preview_label, 0, Qt.AlignmentFlag.AlignHCenter)
         self.detail_label = QLabel("选择一条录制查看详情")
@@ -459,6 +489,47 @@ class LibraryPage(QWidget):
         self.scan_finished.connect(self._on_scan_finished)
         if self._media_service is not None:
             self._media_service.media_updated.connect(self._on_media_updated)
+
+    # ---------- 布局 ----------
+    @staticmethod
+    def _preferred_filter_columns() -> int:
+        """按主屏可用宽度预估页面宽度，决定首次布局的筛选列数。
+
+        页面实际宽度在显示后才确定；若首次按窄屏排列，QStackedWidget
+        会以较高页面高度计算最小尺寸，导致常规桌面也短暂出现滚动条。
+        """
+        target = 0
+        screen = QApplication.primaryScreen()
+        if screen is not None:
+            target = screen.availableGeometry().width() - 250
+        return 5 if target >= 800 else 3
+
+    def _apply_filter_layout(self) -> None:
+        """按主窗口宽度决定筛选控件单行（5 列）或两行（3 列）排列。
+
+        使用主窗口而不是本页宽度：QStackedWidget 在切换页面时可能短暂
+        改变隐藏页尺寸，按页面宽度判断会造成筛选行反复重排和滚动条闪烁。
+        """
+        host = self.window()
+        width = host.width() if host is not None and host is not self else self.width()
+        columns = 5 if width >= 1024 else 3
+        self._set_filter_columns(columns)
+
+    def _set_filter_columns(self, columns: int) -> None:
+        if columns == self._filter_columns:
+            return
+        self._filter_columns = columns
+        for combo in self._filter_combos:
+            self._filter_grid.removeWidget(combo)
+        for index, combo in enumerate(self._filter_combos):
+            self._filter_grid.addWidget(combo, index // columns, index % columns)
+        for column in range(5):
+            self._filter_grid.setColumnStretch(column, 1 if column < columns else 0)
+        self.updateGeometry()
+
+    def resizeEvent(self, event) -> None:  # noqa: N802 - Qt 命名
+        super().resizeEvent(event)
+        self._apply_filter_layout()
 
     # ---------- 查询 ----------
     def current_query(self) -> RecordingQuery:
@@ -543,7 +614,7 @@ class LibraryPage(QWidget):
                 str(row.get("id", "")),
                 str(row.get("display_name_snapshot") or "--"),
                 str(row.get("web_rid_snapshot") or "--"),
-                str(row.get("started_at") or "--"),
+                _format_time(row.get("started_at")),
                 _duration_text(
                     row.get("started_at"), row.get("ended_at"), row.get("status") or ""
                 ),
@@ -626,7 +697,7 @@ class LibraryPage(QWidget):
         lines = [
             f"主播：{row.get('display_name_snapshot') or '--'}",
             f"房间号：{row.get('web_rid_snapshot') or '--'}",
-            f"开始：{row.get('started_at') or '--'}",
+            f"开始：{_format_time(row.get('started_at'))}",
             f"时长：{duration_text}",
             f"分辨率：{resolution}",
             f"编码：{codecs}",

@@ -2,9 +2,9 @@
 
 将抖音接口相关逻辑与通用监控逻辑隔离。
 
-生产装配默认使用 ``RealDouyinParser``（匿名 Cookie 会话，不使用用户凭据）；
-测试使用 MockParser / 离线 Fake 客户端。真实实测：未签名的 web enter 接口返回
-空 200，公开直播页的 React Flight 数据包含房间状态与流地址。
+生产装配默认使用 ``RealDouyinParser``（可注入用户 Cookie 提供器，未配置时
+使用匿名会话）；测试使用 MockParser / 离线 Fake 客户端。真实实测：未签名的
+web enter 接口返回空 200，公开直播页的 React Flight 数据包含房间状态与流地址。
 """
 from __future__ import annotations
 
@@ -13,9 +13,10 @@ import logging
 import re
 import urllib.parse
 from dataclasses import dataclass
-from typing import Optional
+from typing import Callable, Optional
 
 from ..domain.states import ParseResult, classify_response
+from ..infrastructure.credential_store import CredentialError
 from ..infrastructure.http_client import HttpClient, HttpResponse
 from .contracts import ContractViolation, validate_room
 
@@ -33,6 +34,8 @@ class ParseDetail:
     result: ParseResult
     status: Optional[int] = None
     stream_url: Optional[str] = None
+    # 公开主播昵称（来自直播接口 user.nickname）；仅用于展示与昵称更新。
+    anchor_name: str = ""
 
 
 class DouyinParser:
@@ -46,6 +49,10 @@ class DouyinParser:
         """获取完整解析结果；默认实现不提供流地址。"""
         result, status = self.fetch_and_parse(web_rid)
         return ParseDetail(result=result, status=status)
+
+    def resolve_user_profile(self, value: str) -> str:
+        """把抖音用户主页链接解析为抖音号（unique_id）。默认不支持。"""
+        raise NotImplementedError("当前解析器不支持用户主页解析")
 
 
 def _first_valid_url(mapping: object) -> Optional[str]:
@@ -186,11 +193,39 @@ class RealDouyinParser(DouyinParser):
         http_client: HttpClient,
         *,
         timeout_s: float = 10.0,
+        cookie_provider: Optional[Callable[[], Optional[str]]] = None,
     ) -> None:
         if timeout_s <= 0:
             raise ValueError("timeout_s 必须为正")
         self._http = http_client
         self._timeout_s = timeout_s
+        self._cookie_provider = cookie_provider
+        self._cookie_override: Optional[str] = None
+        self._cookie_overridden = False
+
+    @property
+    def http_client(self) -> HttpClient:
+        return self._http
+
+    def set_cookie(self, cookie: Optional[str]) -> None:
+        """覆盖 Cookie 提供器（测试或显式注入）；``None`` 表示强制匿名。"""
+        self._cookie_override = (cookie or "").strip() or None
+        self._cookie_overridden = True
+
+    def _current_cookie(self) -> Optional[str]:
+        """读取当前 Cookie；凭据不可用时回退匿名（Cookie 仅为可选增强）。"""
+        if self._cookie_overridden:
+            return self._cookie_override
+        if self._cookie_provider is None:
+            return None
+        try:
+            return self._cookie_provider()
+        except CredentialError as exc:
+            logger.warning(
+                "抖音 Cookie 不可用（%s），本次按匿名请求继续",
+                getattr(exc, "kind", "unknown"),
+            )
+            return None
 
     def _build_url(self, web_rid: str) -> str:
         """构建公开直播页 URL。"""
@@ -211,10 +246,14 @@ class RealDouyinParser(DouyinParser):
             raise ValueError("web_rid 不能为空")
 
         url = self._build_url(rid)
+        headers = dict(self.DEFAULT_HEADERS)
+        cookie = self._current_cookie()
+        if cookie:
+            headers["Cookie"] = cookie
         try:
             resp = self._http.get(
                 url,
-                headers=dict(self.DEFAULT_HEADERS),
+                headers=headers,
                 timeout=self._timeout_s,
             )
         except TimeoutError as e:

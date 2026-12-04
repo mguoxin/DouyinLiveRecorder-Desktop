@@ -27,7 +27,7 @@ from dlrecorder.infrastructure.db import Database
 DURATION_S = 360
 SAMPLES = 5.0
 ROOMS = 3
-FFMPEG = Path(r"C:\Users\kglpl\Desktop\DouyinLiveRecorder-Desktop\tools\ffmpeg\bin\ffmpeg.exe")
+FFMPEG = Path(r"C:\Users\kglpl\Desktop\DouyinLiveRecorder\01-Project\DouyinLiveRecorder-Desktop\tools\ffmpeg\bin\ffmpeg.exe")
 BASE = Path(os.environ.get("SOAK_BASE", Path.home() / "AppData/Local/Temp/dlr_v050_soak"))
 
 

@@ -19,6 +19,8 @@ from typing import Optional
 
 import httpx
 
+from ...infrastructure.proxy import ProxySettings
+
 from .ab_sign import ab_sign
 
 logger = logging.getLogger(__name__)
@@ -93,11 +95,20 @@ def _build_enter_url(web_rid: str, user_agent: str) -> str:
     return api + "&a_bogus=" + ab_sign(urllib.parse.urlparse(api).query, user_agent)
 
 
-async def _get_text(url: str, headers: dict[str, str], timeout_s: float) -> str:
+async def _get_text(
+    url: str,
+    headers: dict[str, str],
+    timeout_s: float,
+    proxy: Optional[ProxySettings] = None,
+) -> str:
     # 上游实测使用 verify=False（抖音部分 CDN/接口证书链在部分环境不完整）；
-    # 本请求不携带任何用户凭据，仅读取公开直播数据。
+    # 本请求仅读取公开直播数据，Cookie 由调用方按需提供。
     async with httpx.AsyncClient(
-        timeout=timeout_s, verify=False, http2=True, follow_redirects=True
+        timeout=timeout_s,
+        verify=False,
+        http2=True,
+        follow_redirects=True,
+        trust_env=proxy.trust_env if proxy is not None else True,
     ) as client:
         response = await client.get(url, headers=headers)
     if response.status_code != 200:
@@ -137,7 +148,10 @@ def _inject_origin_urls(room_data: dict) -> None:
 
 
 async def _fetch_room_data_async(
-    web_rid: str, cookie: Optional[str], timeout_s: float
+    web_rid: str,
+    cookie: Optional[str],
+    timeout_s: float,
+    proxy: Optional[ProxySettings] = None,
 ) -> dict:
     headers = {
         "cookie": cookie or _DEFAULT_COOKIE,
@@ -146,7 +160,7 @@ async def _fetch_room_data_async(
     }
     url = _build_enter_url(web_rid, _WEB_USER_AGENT)
     try:
-        text = await _get_text(url, headers, timeout_s)
+        text = await _get_text(url, headers, timeout_s, proxy=proxy)
     except httpx.HTTPError as e:  # 超时/连接/DNS 等传输层失败
         raise EngineError(f"网络请求失败: {e}") from e
 
@@ -174,17 +188,24 @@ def fetch_room_data(
     *,
     cookie: Optional[str] = None,
     timeout_s: float = 10.0,
+    proxy: Optional[ProxySettings] = None,
 ) -> dict:
     """同步获取房间原始数据（内部使用独立事件循环）。"""
     rid = (web_rid or "").strip()
     if not rid:
         raise ValueError("web_rid 不能为空")
-    return asyncio.run(_fetch_room_data_async(rid, cookie, timeout_s))
+    return asyncio.run(_fetch_room_data_async(rid, cookie, timeout_s, proxy=proxy))
 
 
-async def _url_alive(url: str, timeout_s: float) -> bool:
+async def _url_alive(
+    url: str, timeout_s: float, proxy: Optional[ProxySettings] = None
+) -> bool:
     try:
-        async with httpx.AsyncClient(timeout=timeout_s, verify=False) as client:
+        async with httpx.AsyncClient(
+            timeout=timeout_s,
+            verify=False,
+            trust_env=proxy.trust_env if proxy is not None else True,
+        ) as client:
             response = await client.head(url, follow_redirects=True)
         return response.status_code == 200
     except httpx.HTTPError:
@@ -199,7 +220,10 @@ def _padded(values: list[str], size: int = 5) -> list[str]:
 
 
 async def _select_stream_async(
-    room_data: dict, quality: str, timeout_s: float
+    room_data: dict,
+    quality: str,
+    timeout_s: float,
+    proxy: Optional[ProxySettings] = None,
 ) -> tuple[Optional[str], Optional[str], str]:
     stream_url = room_data.get("stream_url") or {}
     flv_values = [v for v in (stream_url.get("flv_pull_url") or {}).values() if v]
@@ -213,7 +237,7 @@ async def _select_stream_async(
     for i in order:
         flv = flv_list[i] if i < len(flv_list) else None
         hls = hls_list[i] if i < len(hls_list) else None
-        if flv and await _url_alive(flv, timeout_s):
+        if flv and await _url_alive(flv, timeout_s, proxy=proxy):
             return flv, hls, name
     # 探测全部失败时仍返回首选地址：录制阶段会再次尝试并如实报错。
     return (
@@ -229,13 +253,16 @@ def parse_room_snapshot(
     quality: str = DEFAULT_QUALITY,
     cookie: Optional[str] = None,
     timeout_s: float = 10.0,
+    proxy: Optional[ProxySettings] = None,
 ) -> RoomSnapshot:
     """获取房间状态与可用流地址。
 
     直播中（status=2）但没有流地址时抛出 ``StreamInfoMissingError``，
     避免把"解析成功"误报为"可录制"。
     """
-    room_data = fetch_room_data(web_rid, cookie=cookie, timeout_s=timeout_s)
+    room_data = fetch_room_data(
+        web_rid, cookie=cookie, timeout_s=timeout_s, proxy=proxy
+    )
     status = room_data.get("status", 4)
     anchor = room_data.get("anchor_name") or ""
     title = room_data.get("title") or ""
@@ -249,7 +276,9 @@ def parse_room_snapshot(
     if "stream_url" not in room_data:
         raise StreamInfoMissingError("直播中但接口未返回流地址（可能为 VR/特殊玩法）")
     _inject_origin_urls(room_data)
-    flv, hls, name = asyncio.run(_select_stream_async(room_data, quality, timeout_s))
+    flv, hls, name = asyncio.run(
+        _select_stream_async(room_data, quality, timeout_s, proxy=proxy)
+    )
     if not flv and not hls:
         raise StreamInfoMissingError("直播中但未取得可用流地址")
     return RoomSnapshot(status, anchor, title, flv, hls, name)
