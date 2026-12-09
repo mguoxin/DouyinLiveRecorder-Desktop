@@ -538,17 +538,61 @@ class MainWindow(QMainWindow):
     def _on_add_room(self) -> None:
         if self._room_resolve_running:
             return
-        dialog = AddRoomDialog(self)
+        # 统一入口：13 种抖音入口共用同一输入框，识别在对话框后台线程执行。
+        dialog = AddRoomDialog(self, resolver=self._service.resolve_entry)
         if dialog.exec() != AddRoomDialog.DialogCode.Accepted:
             return
-        raw_web_rid, name = dialog.values()
-        self._start_room_resolve(
-            mode="add",
-            raw=raw_web_rid,
-            name=name,
-            operation=self._service.resolve_input,
-            on_success=self._complete_add_room,
+        candidate = dialog.selected_candidate
+        if candidate is None:
+            return
+        self._apply_entry_candidate(candidate, dialog.name_edit.text())
+
+    def _apply_entry_candidate(self, candidate, display_name: str) -> None:
+        """把识别结果接入现有监控列表；重复主播/直播间在此拦截。"""
+        if not candidate.is_monitorable:
+            show_warning(
+                self,
+                "无法添加",
+                "已识别该目标，但缺少可监控的直播间 ID（抖音号）。"
+                "主播未开播不代表主页无效，可稍后重试。",
+            )
+            return
+        duplicate = self._service.find_duplicate(
+            candidate.web_rid, candidate.sec_uid
         )
+        if duplicate is not None:
+            show_info(
+                self,
+                "已在监控列表",
+                f"该主播/直播间已经添加过（房间 ID {duplicate}），不会重复添加。",
+            )
+            self._navigate(PAGE_ROOMS)
+            self._refresh_summary()
+            return
+        room_id = self._service.add_room(
+            candidate.web_rid,
+            display_name.strip(),
+            sec_uid=candidate.sec_uid,
+            nickname=candidate.nickname,
+        )
+        if room_id is None:
+            show_warning(
+                self,
+                "添加失败",
+                f"无法添加直播间 {candidate.web_rid}，可能已存在或参数不合法。",
+            )
+            return
+        detail = candidate.web_rid
+        if candidate.nickname:
+            detail += f"，{candidate.nickname}"
+        detail += f"，{candidate.live_state_text}"
+        if candidate.room_id:
+            detail += f"，room_id={candidate.room_id}"
+        self.status_label.setText(
+            f"已添加直播间 {room_id}：{detail}（已加入长期监控列表）"
+        )
+        self._navigate(PAGE_ROOMS)
+        self._refresh_summary()
 
     def _complete_add_room(self, context: dict, profile) -> None:
         raw_web_rid = context["raw"]

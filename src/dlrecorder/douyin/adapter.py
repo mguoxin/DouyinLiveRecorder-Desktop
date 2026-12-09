@@ -68,6 +68,31 @@ class DouyinParseAdapter(DouyinParser):
             source="legacy_resolver",
         )
 
+    def probe_room(self, web_rid: str):
+        """委托房间存在性探测；旧解析器不支持时抛出 NotImplementedError。"""
+        probe = getattr(self._source, "probe_room", None)
+        if probe is None:
+            raise NotImplementedError("当前解析器不支持房间存在性探测")
+        return probe(web_rid)
+
+    def resolve_user_by_identifier(self, identifier: str, kind: str):
+        lookup = getattr(self._source, "resolve_user_by_identifier", None)
+        if lookup is None:
+            raise NotImplementedError("当前解析器不支持抖音号/UID 反查")
+        return lookup(identifier, kind)
+
+    def expand_short_link(self, url: str):
+        expand = getattr(self._source, "expand_short_link", None)
+        if expand is None:
+            raise NotImplementedError("当前解析器不支持短链展开")
+        return expand(url)
+
+    def fetch_page(self, url: str):
+        fetch = getattr(self._source, "fetch_page", None)
+        if fetch is None:
+            raise NotImplementedError("当前解析器不支持页面抓取")
+        return fetch(url)
+
     def fetch_and_parse(self, web_rid: str) -> tuple[ParseResult, Optional[int]]:
         detail = self.fetch_and_parse_detail(web_rid)
         return detail.result, detail.status

@@ -909,12 +909,26 @@ class RecordingHistoryDialog(ThemedDialog):
 # 房间编辑 / 添加
 # ---------------------------------------------------------------------------
 class AddRoomDialog(ThemedDialog):
-    """添加主播：粘贴链接或房间号，实时提示识别类型并做本地校验。"""
+    """统一「添加主播 / 直播间」入口：同一个输入框识别 13 种抖音入口。
 
-    def __init__(self, parent=None) -> None:
+    单击「识别」后由后台线程调用注入的 ``resolver``（``MonitorService.resolve_entry``），
+    GUI 线程只负责轮询和渲染结果；支持取消、防重复点击，识别成功后展示资源类型、
+    昵称、身份标识、直播状态与建议操作，并由用户确认添加。
+    """
+
+    def __init__(self, parent=None, resolver=None) -> None:
         super().__init__(parent)
-        self.setWindowTitle("添加主播")
-        self.setMinimumWidth(540)
+        self.setWindowTitle("添加主播 / 直播间")
+        self.setMinimumWidth(600)
+        self._resolver = resolver
+        self._result = None
+        self._result_input = ""
+        self._candidates: list = []
+        self._running = False
+        self._cancel_requested = False
+        self._thread = None
+        self._timer = None
+        self._poll_box: dict = {}
 
         header = QHBoxLayout()
         header.setSpacing(12)
@@ -924,25 +938,28 @@ class AddRoomDialog(ThemedDialog):
         header.addWidget(logo)
         header_text = QVBoxLayout()
         header_text.setSpacing(2)
-        title = QLabel("添加主播")
+        title = QLabel("添加主播 / 直播间")
         title.setObjectName("DialogTitle")
-        lead = QLabel("支持直播间链接、主播主页链接或直接输入房间号。")
+        lead = QLabel(
+            "粘贴抖音 App 分享内容、链接，或输入抖音号 / UID / sec_uid / 房间号，"
+            "程序会自动判断类型。"
+        )
         lead.setObjectName("DialogLead")
+        lead.setWordWrap(True)
         header_text.addWidget(title)
         header_text.addWidget(lead)
         header.addLayout(header_text, 1)
 
         self.web_rid_edit = QLineEdit()
         self.web_rid_edit.setPlaceholderText(
-            "https://live.douyin.com/123456789 或 "
-            "https://www.douyin.com/user/..."
+            "例如：https://v.douyin.com/… 或 https://www.douyin.com/user/…"
         )
         self.web_rid_edit.setClearButtonEnabled(True)
         self.name_edit = QLineEdit()
         self.name_edit.setPlaceholderText("可选，用于在列表中区分主播")
         self.name_edit.setClearButtonEnabled(True)
 
-        source_label = QLabel("直播间 / 主页链接或房间号")
+        source_label = QLabel("分享内容 / 链接 / 标识")
         source_label.setObjectName("FieldLabel")
         name_label = QLabel("显示名称")
         name_label.setObjectName("FieldLabel")
@@ -956,9 +973,36 @@ class AddRoomDialog(ThemedDialog):
         self.error_label.setWordWrap(True)
         self.error_label.hide()
 
+        # 识别结果卡片（默认隐藏）
+        self.result_card = QFrame()
+        self.result_card.setObjectName("Card")
+        result_layout = QVBoxLayout(self.result_card)
+        result_layout.setContentsMargins(12, 10, 12, 10)
+        result_layout.setSpacing(6)
+        self.result_title = QLabel("")
+        self.result_title.setObjectName("FieldLabel")
+        self.result_title.setWordWrap(True)
+        result_layout.addWidget(self.result_title)
+        self.candidate_combo = QComboBox()
+        self.candidate_combo.hide()
+        self.candidate_combo.currentIndexChanged.connect(self._on_candidate_changed)
+        result_layout.addWidget(self.candidate_combo)
+        self.result_detail = QLabel("")
+        self.result_detail.setObjectName("Secondary")
+        self.result_detail.setWordWrap(True)
+        self.result_detail.setTextInteractionFlags(
+            Qt.TextInteractionFlag.TextSelectableByMouse
+        )
+        result_layout.addWidget(self.result_detail)
+        self.result_hint = QLabel("")
+        self.result_hint.setObjectName("Muted")
+        self.result_hint.setWordWrap(True)
+        result_layout.addWidget(self.result_hint)
+        self.result_card.hide()
+
         hint = QLabel(
-            "用户主页链接会在提交后匿名解析昵称与房间号；短链接（v.douyin.com）"
-            "请先在浏览器中展开后再粘贴。未开播不代表主页无效。"
+            "短链会自动展开；识别失败会给出具体原因。主播未开播不代表链接无效，"
+            "识别后仍可添加并建立长期监控。"
         )
         hint.setObjectName("Muted")
         hint.setWordWrap(True)
@@ -968,12 +1012,14 @@ class AddRoomDialog(ThemedDialog):
             | QDialogButtonBox.StandardButton.Cancel
         )
         localize_dialog_buttons(buttons)
-        ok_button = buttons.button(QDialogButtonBox.StandardButton.Ok)
-        if ok_button is not None:
-            ok_button.setText("解析并添加")
-            ok_button.setProperty("variant", "primary")
-        buttons.accepted.connect(self._on_accept)
-        buttons.rejected.connect(self.reject)
+        self.ok_button = buttons.button(QDialogButtonBox.StandardButton.Ok)
+        self.cancel_button = buttons.button(QDialogButtonBox.StandardButton.Cancel)
+        if self.ok_button is not None:
+            self.ok_button.setText("识别")
+            self.ok_button.setProperty("variant", "primary")
+            self.ok_button.clicked.connect(self._on_primary)
+        if self.cancel_button is not None:
+            self.cancel_button.clicked.connect(self._on_cancel)
 
         layout = QVBoxLayout(self)
         layout.setContentsMargins(22, 20, 22, 20)
@@ -983,6 +1029,7 @@ class AddRoomDialog(ThemedDialog):
         layout.addWidget(source_label)
         layout.addWidget(self.web_rid_edit)
         layout.addWidget(self.type_hint)
+        layout.addWidget(self.result_card)
         layout.addSpacing(4)
         layout.addWidget(name_label)
         layout.addWidget(self.name_edit)
@@ -992,58 +1039,335 @@ class AddRoomDialog(ThemedDialog):
         layout.addSpacing(6)
         layout.addWidget(buttons)
 
-        self.web_rid_edit.textChanged.connect(self._update_type_hint)
+        self.web_rid_edit.textChanged.connect(self._on_text_changed)
         self._update_type_hint("")
         self.web_rid_edit.setFocus()
+
+    # -- 属性 -------------------------------------------------------------
+    @property
+    def selected_candidate(self):
+        index = self.candidate_combo.currentIndex()
+        if 0 <= index < len(self._candidates):
+            return self._candidates[index]
+        return self._candidates[0] if self._candidates else None
+
+    def values(self) -> tuple[str, str]:
+        candidate = self.selected_candidate
+        raw = candidate.web_rid if candidate is not None and candidate.web_rid else (
+            self.web_rid_edit.text()
+        )
+        return raw, self.name_edit.text()
+
+    # -- 本地提示 ---------------------------------------------------------
+    def _on_text_changed(self, text: str) -> None:
+        self._reset_result()
+        self._update_type_hint(text)
+
+    def _reset_result(self) -> None:
+        self._result = None
+        self._result_input = ""
+        self._candidates = []
+        self.candidate_combo.clear()
+        self.candidate_combo.hide()
+        self.result_card.hide()
+        self.error_label.hide()
+        self.name_edit.setEnabled(True)
+        if self.ok_button is not None and not self._running:
+            self.ok_button.setText("识别")
+            self.ok_button.setEnabled(True)
 
     def _update_type_hint(self, text: str) -> None:
         value = (text or "").strip()
         if not value:
-            self.type_hint.setText("等待输入链接或房间号…")
+            self.type_hint.setText("等待输入分享内容、链接或标识…")
             self._set_hint_role("Muted")
             return
         lowered = value.lower()
-        if "v.douyin.com" in lowered:
-            self.type_hint.setText("检测到抖音短链接：请先在浏览器中展开后复制完整链接。")
-            self._set_hint_role("WarningLabel")
+        if "v.douyin.com" in lowered or "v.iesdouyin.com" in lowered:
+            self.type_hint.setText("检测到抖音分享短链：点击「识别」自动展开并判断目标类型。")
+            self._set_hint_role("SuccessLabel")
         elif "live.douyin.com" in lowered:
-            self.type_hint.setText("已识别：抖音直播间链接，将提取房间号。")
+            self.type_hint.setText("已识别：抖音直播间网页链接。")
             self._set_hint_role("SuccessLabel")
         elif "douyin.com/user/" in lowered:
-            self.type_hint.setText(
-                "已识别：抖音主播主页链接，将匿名解析昵称、抖音号与房间号。"
-            )
+            self.type_hint.setText("已识别：抖音主播主页链接。")
+            self._set_hint_role("SuccessLabel")
+        elif "/follow/live/" in lowered or "/live/" in lowered:
+            self.type_hint.setText("已识别：抖音直播间网页链接。")
+            self._set_hint_role("SuccessLabel")
+        elif lowered.startswith("uid:") or lowered.startswith("uid："):
+            self.type_hint.setText("已识别：主播 UID（将联网反查主播身份）。")
+            self._set_hint_role("SuccessLabel")
+        elif lowered.startswith("sec_uid:") or lowered.startswith("sec_uid："):
+            self.type_hint.setText("已识别：主播 sec_uid。")
             self._set_hint_role("SuccessLabel")
         elif value.isdigit():
-            self.type_hint.setText("已识别：直播间房间号。")
+            self.type_hint.setText("已识别：纯数字标识（将联网确认是直播间还是 UID）。")
             self._set_hint_role("SuccessLabel")
         elif is_user_profile_input(value):
             self.type_hint.setText("已识别：主播主页链接。")
             self._set_hint_role("SuccessLabel")
         else:
-            self.type_hint.setText("无法识别：请输入直播间链接、主播主页链接或纯数字房间号。")
-            self._set_hint_role("WarningLabel")
+            self.type_hint.setText("将按抖音号 / 分享文本识别，点击「识别」继续。")
+            self._set_hint_role("Muted")
 
     def _set_hint_role(self, object_name: str) -> None:
         self.type_hint.setObjectName(object_name)
         self.type_hint.style().unpolish(self.type_hint)
         self.type_hint.style().polish(self.type_hint)
 
-    def _on_accept(self) -> None:
+    # -- 识别流程 ---------------------------------------------------------
+    def _on_primary(self) -> None:
+        if self._running:
+            return
+        text = self.web_rid_edit.text().strip()
+        # 已识别且输入未变化：直接确认添加。
+        if self._result is not None and self._result_input == text:
+            candidate = self.selected_candidate
+            if candidate is not None and candidate.is_addable:
+                self.accept()
+            return
+        if not text:
+            self._show_error("请先粘贴分享内容、链接或输入标识")
+            return
         try:
-            text = self.web_rid_edit.text()
-            # 用户主页链接在提交后联网解析，这里只做本地结构判断。
-            if not is_user_profile_input(text):
-                validate_web_rid(text)
             validate_display_name(self.name_edit.text())
         except ValueError as e:
-            self.error_label.setText(str(e))
-            self.error_label.show()
+            self._show_error(str(e))
             return
-        self.accept()
+        if self._resolver is None:
+            # 无解析器时保留本地校验行为（兼容旧调用）。
+            try:
+                if not is_user_profile_input(text):
+                    validate_web_rid(text)
+            except ValueError as e:
+                self._show_error(str(e))
+                return
+            self.accept()
+            return
+        self._start_resolve(text)
 
-    def values(self) -> tuple[str, str]:
-        return self.web_rid_edit.text(), self.name_edit.text()
+    def _start_resolve(self, text: str) -> None:
+        from PySide6.QtCore import QTimer
+        import threading
+
+        self.error_label.hide()
+        self.result_card.hide()
+        self._candidates = []
+        self._result = None
+        self._result_input = ""
+        self._running = True
+        self._cancel_requested = False
+        self._poll_box = {}
+        if self.ok_button is not None:
+            self.ok_button.setEnabled(False)
+            self.ok_button.setText("识别中…")
+        if self.cancel_button is not None:
+            self.cancel_button.setText("取消识别")
+        self.type_hint.setText("正在识别，请稍候…")
+        self._set_hint_role("Muted")
+        box = self._poll_box
+
+        def work() -> None:
+            try:
+                box["value"] = self._resolver(text)
+            except Exception as exc:  # noqa: BLE001 - 后台异常回到界面提示
+                logger.exception("统一入口识别失败")
+                box["error"] = str(exc)
+
+        timer = QTimer(self)
+        timer.setInterval(100)
+
+        def poll() -> None:
+            if thread is not None and thread.is_alive():
+                return
+            timer.stop()
+            self._timer = None
+            self._thread = None
+            if self._cancel_requested:
+                self._restore_buttons("识别")
+                self.type_hint.setText("已取消识别")
+                self._set_hint_role("Muted")
+                self._running = False
+                return
+            self._running = False
+            self._restore_buttons("识别")
+            error = box.get("error", "")
+            if error:
+                self._show_error(f"识别失败：{error}")
+                return
+            result = box.get("value")
+            if result is None:
+                self._show_error("识别失败：未返回结果")
+                return
+            self._display_result(result, text)
+
+        thread = threading.Thread(
+            target=work, name="dlr-entry-resolve", daemon=True
+        )
+        self._thread = thread
+        self._timer = timer
+        timer.timeout.connect(poll)
+        thread.start()
+        timer.start()
+
+    def _on_cancel(self) -> None:
+        if self._running:
+            self._cancel_requested = True
+            if self._timer is not None:
+                self._timer.stop()
+                self._timer = None
+            self._running = False
+            self._restore_buttons("识别")
+            self.type_hint.setText("已取消识别")
+            self._set_hint_role("Muted")
+            return
+        self.reject()
+
+    def _restore_buttons(self, text: str) -> None:
+        if self.ok_button is not None:
+            self.ok_button.setEnabled(True)
+            self.ok_button.setText(text)
+        if self.cancel_button is not None:
+            self.cancel_button.setText("取消")
+
+    def _show_error(self, message: str) -> None:
+        self.error_label.setText(message)
+        self.error_label.show()
+        if not self._running:
+            self.type_hint.setText("识别失败，请查看下方具体原因")
+            self._set_hint_role("WarningLabel")
+        if self.ok_button is not None and not self._running:
+            self.ok_button.setText("重新识别")
+            self.ok_button.setEnabled(True)
+
+    def _display_result(self, result, text: str) -> None:
+        from ..douyin.entry_resolver import STATUS_ERROR, STATUS_LIMITED, kind_label
+
+        self._result = result
+        self._result_input = text
+        self._candidates = list(result.candidates)
+        self.type_hint.setText(f"识别完成：{result.status_label}")
+        self._set_hint_role(
+            "WarningLabel"
+            if result.status in (STATUS_ERROR, STATUS_LIMITED)
+            else "SuccessLabel"
+        )
+        if result.status == STATUS_ERROR:
+            details = "；".join(result.errors) or "未能识别该输入"
+            self._show_error(details + (f"\n建议：{result.suggestion}" if result.suggestion else ""))
+            return
+        if not self._candidates:
+            details = "；".join(result.errors) or "未解析出可添加的目标"
+            self.result_card.show()
+            self.result_title.setText(f"{kind_label(result.kind)} · {result.status_label}")
+            self.result_detail.setText(details)
+            self.result_hint.setText(result.suggestion)
+            if self.ok_button is not None:
+                self.ok_button.setText("重新识别")
+            return
+
+        self.result_card.show()
+        self.candidate_combo.blockSignals(True)
+        self.candidate_combo.clear()
+        for candidate in self._candidates:
+            self.candidate_combo.addItem(candidate.label())
+        self.candidate_combo.setCurrentIndex(0)
+        self.candidate_combo.blockSignals(False)
+        self.candidate_combo.setVisible(len(self._candidates) > 1)
+        self._render_candidate()
+
+        candidate = self.selected_candidate
+        if candidate is not None and candidate.is_addable:
+            if self.ok_button is not None:
+                self.ok_button.setText("添加并监控")
+                self.ok_button.setEnabled(True)
+            self.name_edit.setEnabled(True)
+            if self.name_edit.text().strip() == "" and candidate.nickname:
+                self.name_edit.setText(candidate.nickname)
+        else:
+            if self.ok_button is not None:
+                self.ok_button.setText("无法添加")
+                self.ok_button.setEnabled(False)
+            self.name_edit.setEnabled(False)
+            from ..douyin.entry_resolver import EntryKind
+
+            if (
+                candidate is not None
+                and candidate.kind is EntryKind.ROOM_ID
+                and not candidate.verified
+            ):
+                self.result_hint.setText(
+                    "纯数字房间号未能通过真实接口确认，不会直接添加，避免把任意数字"
+                    "误判为有效直播间；请改用直播间链接或确认房间号后重试。"
+                )
+        if result.status == STATUS_LIMITED and self._candidates:
+            self.result_hint.setText(
+                "已识别主播身份，但缺少可监控的抖音号；不会伪造房间号。"
+                + (result.suggestion or "")
+            )
+        elif candidate is not None and candidate.is_monitorable:
+            self.result_hint.setText(
+                "推荐操作：添加并监控。未开播时会持续监控，开播后按现有自动录制配置处理；"
+                "添加后可在主播列表中随时停止或删除。"
+            )
+
+    def _on_candidate_changed(self, _index: int) -> None:
+        self._render_candidate()
+        candidate = self.selected_candidate
+        if candidate is not None and candidate.is_addable:
+            if self.ok_button is not None:
+                self.ok_button.setEnabled(True)
+                self.ok_button.setText("添加并监控")
+            self.name_edit.setEnabled(True)
+            self.result_hint.setText(
+                "推荐操作：添加并监控。未开播时会持续监控，开播后按现有自动录制配置处理。"
+            )
+        else:
+            if self.ok_button is not None:
+                self.ok_button.setEnabled(False)
+                self.ok_button.setText("无法添加")
+            self.name_edit.setEnabled(False)
+            from ..douyin.entry_resolver import EntryKind
+
+            if (
+                candidate is not None
+                and candidate.kind is EntryKind.ROOM_ID
+                and not candidate.verified
+            ):
+                self.result_hint.setText(
+                    "纯数字房间号未能通过真实接口确认，不会直接添加；请改用直播间链接。"
+                )
+
+    def _render_candidate(self) -> None:
+        from ..douyin.entry_resolver import kind_label
+
+        candidate = self.selected_candidate
+        if candidate is None:
+            self.result_detail.setText("")
+            return
+        rows = [f"类型：{kind_label(candidate.kind)}"]
+        rows.append(f"昵称：{candidate.nickname or '未取得'}")
+        if candidate.unique_id:
+            rows.append(f"抖音号：{candidate.unique_id}")
+        if candidate.sec_uid:
+            rows.append(f"sec_uid：{candidate.sec_uid}")
+        if candidate.web_rid:
+            rows.append(f"直播间 ID：{candidate.web_rid}")
+        if candidate.room_id:
+            rows.append(f"room_id：{candidate.room_id}")
+        rows.append(f"直播状态：{candidate.live_state_text}")
+        rows.append(
+            "确认方式：{}".format(
+                "已通过真实接口确认" if candidate.verified else "未在线确认（仍可添加监控）"
+            )
+        )
+        if candidate.warnings:
+            rows.append("提示：" + "；".join(candidate.warnings))
+        self.result_title.setText(
+            f"{kind_label(candidate.kind)} · {'已识别' if candidate.is_monitorable else '缺少可监控标识'}"
+        )
+        self.result_detail.setText("\n".join(rows))
 
 
 class ResolveResultDialog(ThemedDialog):

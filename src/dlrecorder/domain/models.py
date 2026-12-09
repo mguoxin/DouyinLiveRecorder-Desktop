@@ -88,6 +88,25 @@ def _rid_from_douyin_url(url: str) -> Optional[str]:
     return None
 
 
+def extract_live_web_rid(value: str) -> Optional[str]:
+    """从文本中提取直播间 web_rid；取不到返回 ``None``（不抛异常）。
+
+    与 :func:`validate_web_rid` 共用同一套链接结构识别规则，供统一入口解析
+    先判断“这是不是直播间”再决定是否联网探测，避免把用户主页当成直播间。
+    """
+    text = (value or "").strip()
+    if not text:
+        return None
+    for match in _DOUYIN_URL_RE.finditer(text):
+        rid = _rid_from_douyin_url(match.group(0))
+        if rid:
+            return rid
+    param = _LIVE_RID_PARAM_RE.search(text)
+    if param and "douyin.com" in text.lower():
+        return param.group("rid")
+    return None
+
+
 def _sec_uid_from_url(url: str) -> Optional[str]:
     """从 reflow 等链接的查询参数中提取 sec_user_id / sec_uid。"""
     candidate = url if "://" in url else "https://" + url

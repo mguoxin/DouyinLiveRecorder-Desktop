@@ -590,6 +590,126 @@ def resolve_user_profile(
     return profile
 
 
+def resolve_user_by_identifier(
+    identifier: str,
+    *,
+    kind: str,
+    http_client: HttpClient,
+    cookie: Optional[str] = None,
+    timeout_s: float = 10.0,
+    proxy: Optional[ProxySettings] = None,
+    probe_live: bool = True,
+) -> UserProfile:
+    """按抖音号（unique_id）或 UID 反查公开资料。
+
+    - 抖音号与 UID 是两类不同标识，查询参数分别为 ``unique_id`` / ``uid``；
+    - 平台没有稳定的免登录反查接口：接口未返回用户资料时抛出
+      :class:`UserProfileError` 并说明能力边界，不猜测 sec_uid；
+    - 返回的 sec_uid 必须来自接口真实响应，绝不把输入标识直接当作 sec_uid。
+    """
+    text = (identifier or "").strip()
+    if not text:
+        raise UserProfileError("抖音号 / UID 不能为空")
+    if kind not in ("unique_id", "uid"):
+        raise ValueError(f"未知标识类型: {kind!r}")
+    label = "抖音号" if kind == "unique_id" else "UID"
+    url = f"{_IES_PROFILE_API}?{urlencode({kind: text})}"
+    try:
+        body = _request_text(
+            http_client,
+            url,
+            _headers(_DESKTOP_USER_AGENT, cookie, html=False),
+            timeout_s,
+        )
+    except _TransportFailure as exc:
+        reason = _KIND_TEXT.get(exc.kind, exc.kind)
+        raise UserProfileError(f"按{label}反查失败：{reason}（{exc}）") from exc
+
+    payload = _json_payload(body)
+    if payload is None:
+        if _looks_like_challenge(body):
+            raise UserProfileError(
+                f"按{label}反查失败：平台返回风控验证页；请稍后重试或粘贴主播主页链接"
+            )
+        raise UserProfileError(
+            f"按{label}反查失败：接口返回非 JSON；平台可能要求登录或搜索签名"
+        )
+    info = payload.get("user_info")
+    if not isinstance(info, dict):
+        raise UserProfileError(
+            f"平台未返回该{label}对应的用户资料（可能需要登录或搜索接口签名）；"
+            "请改用主播主页链接或 sec_uid"
+        )
+    sec_uid = str(info.get("sec_uid") or "").strip()
+    if not sec_uid:
+        raise UserProfileError(
+            f"平台返回的用户资料缺少 sec_uid，无法建立{label}与主播的可靠映射；"
+            "请改用主播主页链接"
+        )
+    unique_id = str(info.get("unique_id") or "").strip()
+    short_id = str(info.get("short_id") or "").strip()
+    if short_id in ("0", "-1"):
+        short_id = ""
+    if kind == "unique_id":
+        returned = unique_id or short_id
+        if returned and returned.lower() != text.lower():
+            raise UserProfileError(
+                f"接口返回的抖音号（{returned}）与输入（{text}）不一致，已放弃采用"
+            )
+    else:
+        returned_uid = str(info.get("uid") or info.get("uid_str") or "").strip()
+        if returned_uid and returned_uid != text:
+            raise UserProfileError(
+                f"接口返回的 UID（{returned_uid}）与输入（{text}）不一致，已放弃采用"
+            )
+
+    web_rid = unique_id or short_id
+    profile = UserProfile(
+        sec_uid=sec_uid,
+        nickname=str(info.get("nickname") or "").strip(),
+        unique_id=unique_id,
+        short_id=short_id,
+        web_rid=web_rid,
+        live_url=construct_live_url(web_rid) if web_rid else "",
+        source=f"{kind}_lookup",
+    )
+    if probe_live and web_rid:
+        status, room_id, kind_name, error = _probe_live(
+            web_rid, cookie=cookie, timeout_s=timeout_s, proxy=proxy
+        )
+        profile.live_status = status
+        profile.room_id = room_id
+        profile.cookie_used = bool(cookie)
+        if status is None and kind_name != KIND_OK:
+            profile.errors = (f"直播状态探测: {error}",)
+
+    missing: list[str] = []
+    if not profile.nickname:
+        missing.append("nickname")
+    if not profile.unique_id:
+        missing.append("unique_id")
+    if not profile.short_id:
+        missing.append("short_id")
+    if not profile.web_rid:
+        missing.append("web_rid")
+    if not profile.room_id:
+        missing.append("room_id")
+    if profile.live_status is None:
+        missing.append("live_status")
+    profile.missing_fields = tuple(missing)
+    logger.info(
+        "按%s反查完成 %s=%s sec_uid=%s 昵称=%s 抖音号=%s 缺失=%s",
+        label,
+        kind,
+        text,
+        sec_uid,
+        profile.nickname or "-",
+        profile.web_rid or "-",
+        ",".join(missing) or "-",
+    )
+    return profile
+
+
 def _pick_kind(kinds: list[str]) -> str:
     # “资料不可见”常见于回退层 404，优先级最低；其余按可诊断性排序。
     for kind in (KIND_RISK_CONTROL, KIND_API_ERROR, KIND_NETWORK, KIND_NOT_VISIBLE):
@@ -612,5 +732,6 @@ __all__ = [
     "UserProfileError",
     "construct_live_url",
     "describe_kind",
+    "resolve_user_by_identifier",
     "resolve_user_profile",
 ]

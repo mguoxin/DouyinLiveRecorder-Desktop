@@ -23,6 +23,7 @@ from ..domain.models import (
     validate_display_name,
     validate_web_rid,
 )
+from ..douyin.entry_resolver import EntryResolver, EntryResult
 from ..douyin.parser import DouyinParser
 from ..douyin.profile import (
     UserProfile,
@@ -64,6 +65,13 @@ class MonitorService(QObject):
         self._worker.room_meta_updated.connect(self._on_room_meta_updated)
         self._worker.task_error.connect(self.task_error)
         self._worker.task_stopped.connect(self.task_stopped)
+        self._entry_resolver = EntryResolver(
+            expand=getattr(self._parser, "expand_short_link", None),
+            resolve_profile=getattr(self._parser, "resolve_user_profile_detail", None),
+            probe_room=getattr(self._parser, "probe_room", None),
+            lookup_identifier=getattr(self._parser, "resolve_user_by_identifier", None),
+            fetch_page=getattr(self._parser, "fetch_page", None),
+        )
         self._worker.start()
 
     def load_rooms(self) -> None:
@@ -165,6 +173,23 @@ class MonitorService(QObject):
                 )
             )
         return profile, ""
+
+    def resolve_entry(self, value: str) -> EntryResult:
+        """统一识别任意抖音入口（可在后台线程调用，不触碰 Qt 控件）。"""
+        return self._entry_resolver.resolve(value)
+
+    def find_duplicate(
+        self, web_rid: str, sec_uid: str = ""
+    ) -> Optional[int]:
+        """查找已存在的同一主播/直播间，返回 room_id；不存在返回 None。"""
+        rid = (web_rid or "").strip()
+        sec = (sec_uid or "").strip()
+        for room in self._rooms.values():
+            if rid and room.web_rid == rid:
+                return room.id
+            if sec and room.anchor_id == sec:
+                return room.id
+        return None
 
     def resolve_web_rid(self, value: str) -> tuple[Optional[str], str]:
         """把用户输入解析为直播间标识，返回 ``(web_rid, 错误信息)``。

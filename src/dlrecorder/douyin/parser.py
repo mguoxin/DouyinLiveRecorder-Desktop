@@ -38,6 +38,30 @@ class ParseDetail:
     anchor_name: str = ""
 
 
+@dataclass(frozen=True)
+class RoomProbe:
+    """一次房间存在性探测结果（供统一入口识别使用）。
+
+    ``exists`` 三态：``True`` 明确取到房间数据；``False`` 明确判定不存在；
+    ``None`` 表示无法判断（风控、网络失败或接口未返回数据），不得据此判定
+    链接无效。
+    """
+
+    exists: Optional[bool] = None
+    status: Optional[int] = None
+    anchor_name: str = ""
+    title: str = ""
+    room_id: str = ""
+    error_kind: str = ""
+    error: str = ""
+
+    @property
+    def is_live(self) -> Optional[bool]:
+        if self.status is None:
+            return None
+        return self.status == 2
+
+
 class DouyinParser:
     """抖音解析器抽象基类。"""
 
@@ -53,6 +77,10 @@ class DouyinParser:
     def resolve_user_profile(self, value: str) -> str:
         """把抖音用户主页链接解析为抖音号（unique_id）。默认不支持。"""
         raise NotImplementedError("当前解析器不支持用户主页解析")
+
+    def probe_room(self, web_rid: str) -> RoomProbe:
+        """探测房间是否存在及状态；默认不支持。"""
+        raise NotImplementedError("当前解析器不支持房间存在性探测")
 
 
 def _first_valid_url(mapping: object) -> Optional[str]:

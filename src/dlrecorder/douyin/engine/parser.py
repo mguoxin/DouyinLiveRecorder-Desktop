@@ -4,7 +4,7 @@ from __future__ import annotations
 import logging
 from typing import Callable, Optional
 
-from ..parser import DouyinParser, ParseDetail
+from ..parser import DouyinParser, ParseDetail, RoomProbe
 from ...domain.states import ParseResult
 from ...infrastructure.credential_store import CredentialError
 from ...infrastructure.http_client import HttpClient, UrllibHttpClient
@@ -101,6 +101,90 @@ class EngineDouyinParser(DouyinParser):
     def fetch_and_parse(self, web_rid: str) -> tuple[ParseResult, Optional[int]]:
         detail = self.fetch_and_parse_detail(web_rid)
         return detail.result, detail.status
+
+    def probe_room(self, web_rid: str) -> RoomProbe:
+        """探测房间是否存在及当前状态。
+
+        只有明确取到房间数据时才返回 ``exists=True``；风控、网络失败或
+        接口未返回数据一律返回 ``exists=None``，由调用方提示“暂时无法确认”，
+        绝不把可访问但未开播/受限的直播间判定为不存在。
+        """
+        from .douyin import (
+            EngineError,
+            RiskControlError,
+            RoomUnavailableError,
+            fetch_room_data,
+        )
+
+        rid = (web_rid or "").strip()
+        if not rid:
+            return RoomProbe(exists=None, error_kind="invalid", error="web_rid 不能为空")
+        try:
+            data = fetch_room_data(
+                rid,
+                cookie=self._current_cookie(),
+                timeout_s=self._timeout_s,
+                proxy=self._proxy,
+            )
+        except RiskControlError as exc:
+            return RoomProbe(exists=None, error_kind="risk_control", error=str(exc))
+        except RoomUnavailableError as exc:
+            return RoomProbe(exists=None, error_kind="unavailable", error=str(exc))
+        except EngineError as exc:
+            return RoomProbe(exists=None, error_kind="network", error=str(exc))
+        except Exception as exc:  # noqa: BLE001 - 探测失败不应中断识别流程
+            logger.warning("房间探测异常 web_rid=%s", rid, exc_info=True)
+            return RoomProbe(exists=None, error_kind="error", error=str(exc))
+        try:
+            status = int(data.get("status"))
+        except (TypeError, ValueError):
+            status = None
+        return RoomProbe(
+            exists=True,
+            status=status,
+            anchor_name=str(data.get("anchor_name") or ""),
+            title=str(data.get("title") or ""),
+            room_id=str(data.get("id_str") or data.get("roomId") or data.get("id") or ""),
+        )
+
+    def resolve_user_by_identifier(self, identifier: str, kind: str):
+        """按抖音号（unique_id）或 UID 反查公开资料。
+
+        平台没有稳定的免登录反查接口；失败时抛出 ``UserProfileError``，
+        由统一入口解析转为明确的能力边界提示，不伪造结果。
+        """
+        from ..profile import resolve_user_by_identifier
+
+        return resolve_user_by_identifier(
+            identifier,
+            kind=kind,
+            http_client=self._profile_http,
+            cookie=self._current_cookie(),
+            timeout_s=self._timeout_s,
+            proxy=self._proxy,
+            probe_live=self._profile_probe_live,
+        )
+
+    def expand_short_link(self, url: str):
+        """安全展开抖音短链（限制跳转次数、校验每一跳域名）。"""
+        from ..entry_resolver import expand_short_url
+
+        return expand_short_url(
+            url,
+            proxy=self._proxy,
+            timeout_s=min(max(self._timeout_s, 3.0), 10.0),
+        )
+
+    def fetch_page(self, url: str):
+        """安全抓取抖音站内页面（用于推荐页/搜索页候选提取）。"""
+        from ..entry_resolver import fetch_douyin_page
+
+        return fetch_douyin_page(
+            url,
+            proxy=self._proxy,
+            timeout_s=min(max(self._timeout_s, 3.0), 10.0),
+            cookie=self._current_cookie(),
+        )
 
     def resolve_user_profile_detail(self, value: str):
         """解析用户主页链接，返回含昵称/抖音号/room_id/直播状态的公开资料。"""
