@@ -47,6 +47,7 @@ class EntryKind(str, Enum):
     LIVE_PAGE = "live_page"                          # 4. live.douyin.com/<数字>
     LIVE_PAGE_WWW = "live_page_www"                  # 5. www.douyin.com/live/<数字>
     LIVE_PAGE_FOLLOW = "live_page_follow"            # 6. www.douyin.com/follow/live/<数字>
+    LIVE_REFLOW_PAGE = "live_reflow_page"            # 短链真实落地页（webcast.amemv.com/reflow）
     USER_PROFILE_URL = "user_profile_url"            # 7. 主播主页 URL
     USER_PROFILE_SHORT_LINK = "user_profile_short"   # 8. 主播主页 App 分享短链
     LIVE_RECOMMEND_PAGE = "live_recommend_page"      # 9. 直播推荐页
@@ -65,6 +66,7 @@ ENTRY_KIND_LABELS: dict[EntryKind, str] = {
     EntryKind.LIVE_PAGE: "抖音直播间网页（live.douyin.com）",
     EntryKind.LIVE_PAGE_WWW: "抖音直播间网页（/live/）",
     EntryKind.LIVE_PAGE_FOLLOW: "抖音关注页直播间网页（/follow/live/）",
+    EntryKind.LIVE_REFLOW_PAGE: "抖音直播分享落地页",
     EntryKind.USER_PROFILE_URL: "抖音主播主页链接",
     EntryKind.USER_PROFILE_SHORT_LINK: "抖音主播主页分享短链",
     EntryKind.LIVE_RECOMMEND_PAGE: "抖音直播推荐页",
@@ -204,6 +206,7 @@ class UrlInfo:
     host: str
     web_rid: str = ""
     sec_uid: str = ""
+    room_id: str = ""
     keyword: str = ""
     is_short: bool = False
 
@@ -231,7 +234,7 @@ class UnsafeUrlError(ValueError):
 
 
 _SHORT_HOSTS = frozenset({"v.douyin.com", "v.iesdouyin.com"})
-_DOUYIN_ROOT_DOMAINS = ("douyin.com", "iesdouyin.com")
+_DOUYIN_ROOT_DOMAINS = ("douyin.com", "iesdouyin.com", "amemv.com")
 _ALLOWED_PORTS = (None, 80, 443)
 _MOBILE_USER_AGENT = (
     "Mozilla/5.0 (Linux; Android 11; SAMSUNG SM-G973U) AppleWebKit/537.36 "
@@ -242,10 +245,12 @@ _MOBILE_USER_AGENT = (
 # 从分享文案中定位抖音链接：允许省略协议、允许子域名与显式端口。
 _URL_RE = re.compile(
     r"(?<![A-Za-z0-9.-])(?:https?://)?(?:[A-Za-z0-9-]+\.)*"
-    r"(?:douyin|iesdouyin)\.com(?::[0-9]{1,5})?/"
+    r"(?:douyin|iesdouyin|amemv)\.com(?::[0-9]{1,5})?/"
     r"[^\s<>\"'，。；、）】》\u4e00-\u9fff\u3000-\u303f\uff00-\uffef]*",
     re.IGNORECASE,
 )
+# 真实 App 直播分享短链最终落到 webcast.amemv.com/reflow/<room_id>。
+_REFLOW_PATH_RE = re.compile(r"/webcast/reflow/([0-9]{5,25})")
 # 分享文案/链接末尾常见的标点，需要从 URL 尾部去掉。
 _TRAILING_PUNCT = ".,;:!?)]}>\"'，。；：！？、）】》”’"
 _RID_SEGMENT_RE = re.compile(r"^[0-9]{1,20}$")
@@ -511,6 +516,22 @@ def classify_url(url: str) -> UrlInfo:
         return UrlInfo(kind=EntryKind.LIVE_SHORT_LINK, host=host, is_short=True)
     if not _host_is_douyin(host):
         return UrlInfo(kind=EntryKind.UNKNOWN, host=host)
+    if host == "webcast.amemv.com":
+        reflow = _REFLOW_PATH_RE.search(parts.path)
+        if reflow:
+            sec_uid = ""
+            for key in ("sec_user_id", "sec_uid"):
+                values = query.get(key) or []
+                if values:
+                    sec_uid = values[0]
+                    break
+            return UrlInfo(
+                kind=EntryKind.LIVE_REFLOW_PAGE,
+                host=host,
+                sec_uid=sec_uid,
+                room_id=reflow.group(1),
+            )
+        return UrlInfo(kind=EntryKind.UNKNOWN, host=host)
     if host == "live.douyin.com":
         if segments and _RID_SEGMENT_RE.fullmatch(segments[0]):
             return UrlInfo(kind=EntryKind.LIVE_PAGE, host=host, web_rid=segments[0])
@@ -696,6 +717,7 @@ class EntryResolver:
                 EntryKind.LIVE_PAGE,
                 EntryKind.LIVE_PAGE_WWW,
                 EntryKind.LIVE_PAGE_FOLLOW,
+                EntryKind.LIVE_REFLOW_PAGE,
                 EntryKind.LIVE_SHORT_LINK,
             ):
                 marker = pre.cleaned
@@ -840,6 +862,8 @@ class EntryResolver:
             return self._live_result(info.web_rid, entry_kind, source_url, raw)
         if info.kind == EntryKind.USER_PROFILE_URL:
             return self._profile_result(info.sec_uid, entry_kind, source_url, raw)
+        if info.kind == EntryKind.LIVE_REFLOW_PAGE:
+            return self._reflow_result(info, entry_kind, source_url, raw)
         if info.kind in (EntryKind.LIVE_RECOMMEND_PAGE, EntryKind.LIVE_SEARCH_PAGE):
             return self._page_result(info, entry_kind, source_url, raw)
         if info.kind == EntryKind.ROOM_ID:
@@ -854,6 +878,40 @@ class EntryResolver:
             raw_input=raw,
             errors=("不支持的入口类型",),
         )
+
+    def _reflow_result(
+        self,
+        info: UrlInfo,
+        entry_kind: EntryKind,
+        source_url: str,
+        raw: str,
+    ) -> EntryResult:
+        """处理 App 分享短链的真实落地页（webcast.amemv.com/reflow）。
+
+        落地页本身没有 web_rid，但带有主播 ``sec_user_id``；用现有主页解析
+        取得可监控抖音号，并把落地页的 room_id 一并展示。
+        """
+        if not info.sec_uid:
+            return EntryResult(
+                kind=entry_kind,
+                status=STATUS_LIMITED,
+                raw_input=raw,
+                urls=(source_url,) if source_url else (),
+                errors=("分享落地页未包含可识别的主播 sec_uid",),
+                suggestion="请在抖音 App 中重新分享该直播间，或粘贴主播主页链接",
+            )
+        result = self._profile_result(info.sec_uid, entry_kind, "", raw)
+        candidate = result.primary
+        if candidate is not None:
+            if info.room_id and not candidate.room_id:
+                candidate.room_id = info.room_id
+            candidate.source_url = source_url
+            if info.room_id:
+                candidate.warnings = candidate.warnings + (
+                    f"分享落地页 room_id：{info.room_id}",
+                )
+        result.urls = (source_url,) if source_url else result.urls
+        return result
 
     def _expand_short(self, url: str) -> ExpansionResult:
         if self._expand is None:

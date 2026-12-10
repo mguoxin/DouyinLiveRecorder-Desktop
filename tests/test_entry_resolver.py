@@ -131,6 +131,21 @@ def test_validate_douyin_url_accepts_douyin_hosts():
     assert validate_douyin_url("https://www.douyin.com/user/x") == (
         "https://www.douyin.com/user/x"
     )
+    # 真实 App 直播分享短链会 302 到 webcast.amemv.com/reflow。
+    assert validate_douyin_url(
+        "https://webcast.amemv.com/douyin/webcast/reflow/123456789?sec_user_id=abc"
+    ).startswith("https://webcast.amemv.com/")
+
+
+def test_classify_webcast_reflow_page():
+    url = (
+        "https://webcast.amemv.com/douyin/webcast/reflow/7716920967779322666"
+        f"?sec_user_id={SEC_UID}"
+    )
+    info = classify_url(url)
+    assert info.kind is EntryKind.LIVE_REFLOW_PAGE
+    assert info.room_id == "7716920967779322666"
+    assert info.sec_uid == SEC_UID
 
 
 class _RedirectHandler(BaseHTTPRequestHandler):
@@ -269,6 +284,32 @@ def test_short_live_link_is_expanded_then_resolved():
     assert result.kind is EntryKind.LIVE_SHORT_LINK
     assert result.status == STATUS_OK
     assert result.primary.web_rid == "123456789"
+
+
+def test_short_live_link_expands_to_webcast_reflow_and_resolves_profile():
+    reflow = (
+        "https://webcast.amemv.com/douyin/webcast/reflow/7716920967779322666"
+        f"?sec_user_id={SEC_UID}"
+    )
+    seen: list[str] = []
+
+    def resolve_profile(url):
+        seen.append(url)
+        return _profile(room_id="7716920967779322666", live_status=4)
+
+    resolver = _live_resolver(
+        expand=lambda url: er.ExpansionResult(url=reflow, hops=(reflow,)),
+        resolve_profile=resolve_profile,
+    )
+    result = resolver.resolve("https://v.douyin.com/0F40ilcyWt8/")
+    assert result.kind is EntryKind.LIVE_SHORT_LINK
+    assert result.status == STATUS_OK
+    candidate = result.primary
+    assert candidate.web_rid == "rina_O3o"
+    assert candidate.room_id == "7716920967779322666"
+    assert candidate.nickname == "理奈猫猫卷"
+    assert candidate.source_url == reflow
+    assert seen == [f"https://www.douyin.com/user/{SEC_UID}"]
 
 
 def test_short_link_expansion_failure_reports_reason():
