@@ -355,12 +355,17 @@ def test_application_startup_interrupts_only_legacy_running_sessions(tmp_path, q
 
     application = Application(base_dir=tmp_path)
     try:
-        rows = application.db._get_conn().execute(
-            "SELECT * FROM monitor_sessions ORDER BY id"
-        ).fetchall()
-        assert len(rows) == 2
-        running_after, stopped_after = rows
+        # 自动恢复监控任务在事件循环线程异步创建 Session，等待其注册完成。
+        _wait_for(lambda: len(_session_rows(application)) == 3)
+        rows = _session_rows(application)
+        # 新版本会自动为已启用主播恢复监控：前两条为历史迁移记录，
+        # 第三条为本次启动自动创建的监控会话。
+        assert len(rows) == 3
+        running_after, stopped_after, auto_session = rows
         assert running_after["status"] == "interrupted"
+        assert stopped_after["status"] == "stopped"
+        assert auto_session["room_id"] == room_id
+        assert auto_session["status"] == "running"
         assert running_after["ended_at"] is not None
         for field in (
             "room_id",
@@ -502,7 +507,9 @@ def test_update_room_validates_display_name(app):
 def test_room_list_has_recording_column(app):
     room_id = app.service.add_room("widget-rec", "控件测试")
     room_list = app.main_window.room_list
-    assert room_list.columnCount() == 7
+    assert room_list.columnCount() == 9
+    assert room_list.item(room_list._room_rows[room_id], 7).text() == "是"
+    assert room_list.item(room_list._room_rows[room_id], 8).text() == "是"
     room_list.set_recording(room_id, True)
     row = room_list._room_rows[room_id]
     assert room_list.item(row, 6).text() == "是"
@@ -511,42 +518,89 @@ def test_room_list_has_recording_column(app):
 
 
 # ---------- 自动录制集成 ----------
-def test_auto_record_disabled_by_default(app):
-    room_id = app.service.add_room("auto-off", "默认关闭")
-    app.parser.set_response(
+def test_auto_record_enabled_by_default(tmp_path, qt_app):
+    """新安装：自动监控 + 开播自动录制默认开启。"""
+    seed = Database(tmp_path / "data" / "app.db")
+    room_id = seed.add_room("auto-on", "默认开启")
+    seed.close()
+    stub = tmp_path / "stub.py"
+    stub.write_text(RECORD_STUB, encoding="utf-8")
+
+    def builder(ffmpeg_path, stream_url, output_path):
+        return [sys.executable, str(stub), str(output_path), "stdin"]
+
+    application = Application(
+        base_dir=tmp_path,
+        recording_options={
+            "command_builder": builder,
+            "poll_interval_s": 0.05,
+            "stall_timeout_s": 0,
+            "stop_grace_s": 2.0,
+        },
+    )
+    started: list[dict] = []
+    application.recording.recording_started.connect(
+        lambda rid, snap: started.append(snap)
+    )
+    application.parser.set_response(
+        "auto-on",
+        ParseResult.SUCCESS,
+        2,
+        stream_url="https://example.invalid/live.flv",
+    )
+    try:
+        # 启动即自动恢复监控，无需手动 start_monitor。
+        _wait_for(lambda: bool(started))
+        assert application.recording.is_recording(room_id) is True
+        assert application.main_window.chk_auto_record.isChecked() is True
+    finally:
+        application.shutdown()
+
+
+def test_auto_record_explicit_disable_respected(tmp_path, qt_app):
+    """已有用户显式关闭自动录制时必须保持关闭。"""
+    seed = Database(tmp_path / "data" / "app.db")
+    room_id = seed.add_room("auto-off", "显式关闭")
+    seed.set_setting("recording.auto_start", "0")
+    seed.close()
+    application = Application(base_dir=tmp_path)
+    started: list[dict] = []
+    application.recording.recording_started.connect(
+        lambda rid, snap: started.append(snap)
+    )
+    application.parser.set_response(
         "auto-off",
         ParseResult.SUCCESS,
         2,
         stream_url="https://example.invalid/live.flv",
     )
-    started: list[dict] = []
-    app.recording.recording_started.connect(lambda rid, snap: started.append(snap))
-
-    app.service.start_monitor(room_id)
+    application.service.set_monitor_interval(0.15)
     try:
+        application.service.start_monitor(room_id)
         _wait_for(
-            lambda: app.service.get_room(room_id).state.last_confirmed_room_state
+            lambda: application.service.get_room(room_id).state.last_confirmed_room_state
             == "LIVE"
         )
-        for _ in range(20):
+        for _ in range(16):
             QApplication.processEvents()
             time.sleep(0.02)
         assert started == []
     finally:
-        app.service.stop_monitor(room_id)
+        application.shutdown()
 
 
 def test_auto_record_toggle_persists_setting(app):
     checkbox = app.main_window.chk_auto_record
-    assert checkbox.isChecked() is False
-
-    checkbox.setChecked(True)
+    assert checkbox.isChecked() is True
     assert app._auto_record is True
-    assert app.db.get_setting("recording.auto_start", "0") == "1"
 
     checkbox.setChecked(False)
     assert app._auto_record is False
     assert app.db.get_setting("recording.auto_start", "1") == "0"
+
+    checkbox.setChecked(True)
+    assert app._auto_record is True
+    assert app.db.get_setting("recording.auto_start", "0") == "1"
 
 
 def test_recording_history_dialog_shows_records(app):

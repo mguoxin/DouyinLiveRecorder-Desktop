@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import json
 import logging
+from datetime import datetime, timezone
 from typing import Any, Optional
 
 from PySide6.QtCore import QTime, Qt
@@ -18,14 +19,15 @@ from PySide6.QtWidgets import (
     QDialogButtonBox,
     QDoubleSpinBox,
     QFormLayout,
+    QFrame,
     QGroupBox,
     QHBoxLayout,
     QHeaderView,
     QLabel,
     QLineEdit,
-    QMessageBox,
     QPushButton,
     QSpinBox,
+    QStackedWidget,
     QTableWidget,
     QTableWidgetItem,
     QTimeEdit,
@@ -35,6 +37,20 @@ from PySide6.QtWidgets import (
 
 from ..domain.automation_rules import RULE_TYPE_LABELS, RULE_TYPES, weekday_label
 from ..infrastructure.db import Database
+from . import icons
+from .components import (
+    PILL_TONE_ROLE,
+    PageHeader,
+    SectionCard,
+    StatusPillDelegate,
+)
+from .theme import LAYOUT, LIGHT, ThemeTokens
+from .widgets import (
+    EmptyState,
+    ThemedDialog,
+    ask_confirm,
+    show_warning,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -46,9 +62,31 @@ _RUN_STATUS_LABELS = {
     "failed": "失败",
     "skipped": "跳过",
 }
+_RUN_STATUS_TONES = {
+    "running": "accent",
+    "succeeded": "success",
+    "failed": "danger",
+    "skipped": "warning",
+}
 
 
-class _RuleDialog(QDialog):
+def _local_time(value: object) -> str:
+    """把数据库 UTC 时间戳转换为本地时间展示；解析失败保留原文。"""
+    text = str(value or "")
+    if not text:
+        return "--"
+    try:
+        moment = datetime.strptime(text, "%Y-%m-%dT%H:%M:%SZ").replace(
+            tzinfo=timezone.utc
+        )
+    except ValueError:
+        return text
+    return moment.astimezone().strftime("%m-%d %H:%M:%S")
+
+
+class _RuleDialog(ThemedDialog):
+    """新增/编辑自动化规则对话框（按规则类型动态显示配置分组）。"""
+
     def __init__(
         self,
         rooms: list[Any],
@@ -57,7 +95,7 @@ class _RuleDialog(QDialog):
     ) -> None:
         super().__init__(parent)
         self.setWindowTitle("编辑自动化规则" if rule else "新增自动化规则")
-        self.setMinimumWidth(430)
+        self.setMinimumWidth(480)
         rule = rule or {}
         try:
             config = json.loads(rule.get("config") or "{}")
@@ -67,11 +105,28 @@ class _RuleDialog(QDialog):
             config = {}
 
         layout = QVBoxLayout(self)
-        form = QFormLayout()
-        form.setSpacing(8)
+        layout.setContentsMargins(22, 20, 22, 18)
+        layout.setSpacing(12)
+
+        title = QLabel("编辑自动化规则" if rule else "新增自动化规则")
+        title.setObjectName("DialogTitle")
+        layout.addWidget(title)
+        lead = QLabel("规则在后台执行；不同规则类型只显示对应配置分组。")
+        lead.setObjectName("DialogLead")
+        lead.setWordWrap(True)
+        layout.addWidget(lead)
+
+        form_card = QFrame()
+        form_card.setObjectName("SubtleCard")
+        form = QFormLayout(form_card)
+        form.setContentsMargins(14, 12, 14, 12)
+        form.setSpacing(9)
+        form.setHorizontalSpacing(14)
         self.name_edit = QLineEdit(str(rule.get("name") or ""))
         self.name_edit.setPlaceholderText("例如：晚间监控")
-        form.addRow("名称", self.name_edit)
+        name_label = QLabel("名称")
+        name_label.setObjectName("FieldLabel")
+        form.addRow(name_label, self.name_edit)
 
         self.room_combo = QComboBox()
         self.room_combo.addItem("全部直播间", 0)
@@ -81,24 +136,32 @@ class _RuleDialog(QDialog):
         room_id = rule.get("room_id")
         index = self.room_combo.findData(int(room_id)) if room_id is not None else 0
         self.room_combo.setCurrentIndex(max(0, index))
-        form.addRow("范围", self.room_combo)
+        room_label = QLabel("范围")
+        room_label.setObjectName("FieldLabel")
+        form.addRow(room_label, self.room_combo)
 
         self.type_combo = QComboBox()
         for rule_type in RULE_TYPES:
             self.type_combo.addItem(RULE_TYPE_LABELS[rule_type], rule_type)
         type_index = self.type_combo.findData(rule.get("rule_type"))
         self.type_combo.setCurrentIndex(max(0, type_index))
-        form.addRow("类型", self.type_combo)
+        type_label = QLabel("类型")
+        type_label.setObjectName("FieldLabel")
+        form.addRow(type_label, self.type_combo)
 
         self.priority_spin = QSpinBox()
         self.priority_spin.setRange(1, 999)
         self.priority_spin.setValue(int(rule.get("priority") or 100))
         self.priority_spin.setToolTip("数值越小优先级越高；同一范围冲突时高优先级规则生效")
-        form.addRow("优先级", self.priority_spin)
-        layout.addLayout(form)
+        priority_label = QLabel("优先级")
+        priority_label.setObjectName("FieldLabel")
+        form.addRow(priority_label, self.priority_spin)
+        layout.addWidget(form_card)
 
         self.schedule_box = QGroupBox("时间窗")
         schedule_layout = QVBoxLayout(self.schedule_box)
+        schedule_layout.setContentsMargins(12, 16, 12, 10)
+        schedule_layout.setSpacing(8)
         days_row = QHBoxLayout()
         self.day_checks: list[QCheckBox] = []
         selected_days = config.get("days")
@@ -108,8 +171,12 @@ class _RuleDialog(QDialog):
             check.setChecked(day in selected)
             self.day_checks.append(check)
             days_row.addWidget(check)
+        days_row.addStretch(1)
         schedule_layout.addLayout(days_row)
         time_row = QHBoxLayout()
+        time_row.setSpacing(8)
+        start_caption = QLabel("开始")
+        start_caption.setObjectName("FieldLabel")
         self.start_edit = QTimeEdit()
         self.start_edit.setDisplayFormat("HH:mm")
         self.start_edit.setTime(
@@ -117,6 +184,8 @@ class _RuleDialog(QDialog):
             if QTime.fromString(str(config.get("start") or "00:00"), "HH:mm").isValid()
             else QTime(0, 0)
         )
+        end_caption = QLabel("结束")
+        end_caption.setObjectName("FieldLabel")
         self.end_edit = QTimeEdit()
         self.end_edit.setDisplayFormat("HH:mm")
         self.end_edit.setTime(
@@ -124,10 +193,10 @@ class _RuleDialog(QDialog):
             if QTime.fromString(str(config.get("end") or "23:59"), "HH:mm").isValid()
             else QTime(23, 59)
         )
-        time_row.addWidget(QLabel("开始"))
+        time_row.addWidget(start_caption)
         time_row.addWidget(self.start_edit)
         time_row.addSpacing(12)
-        time_row.addWidget(QLabel("结束"))
+        time_row.addWidget(end_caption)
         time_row.addWidget(self.end_edit)
         time_row.addStretch(1)
         schedule_layout.addLayout(time_row)
@@ -135,6 +204,7 @@ class _RuleDialog(QDialog):
 
         self.disk_box = QGroupBox("磁盘预警")
         disk_layout = QFormLayout(self.disk_box)
+        disk_layout.setContentsMargins(12, 16, 12, 10)
         self.min_free_spin = QDoubleSpinBox()
         self.min_free_spin.setRange(0, 1_048_576)
         self.min_free_spin.setDecimals(0)
@@ -145,6 +215,7 @@ class _RuleDialog(QDialog):
 
         self.post_box = QGroupBox("录制后处理")
         post_layout = QFormLayout(self.post_box)
+        post_layout.setContentsMargins(12, 16, 12, 10)
         raw_tags = config.get("tags") or []
         if isinstance(raw_tags, list):
             tags_text = ", ".join(str(tag) for tag in raw_tags)
@@ -160,6 +231,7 @@ class _RuleDialog(QDialog):
 
         self.archive_box = QGroupBox("自动归档")
         archive_layout = QVBoxLayout(self.archive_box)
+        archive_layout.setContentsMargins(12, 16, 12, 10)
         self.archive_check = QCheckBox("该房间录制完成后自动归档")
         self.archive_check.setChecked(bool(config.get("enabled", True)))
         archive_layout.addWidget(self.archive_check)
@@ -168,8 +240,11 @@ class _RuleDialog(QDialog):
         buttons = QDialogButtonBox(
             QDialogButtonBox.StandardButton.Ok | QDialogButtonBox.StandardButton.Cancel
         )
-        buttons.button(QDialogButtonBox.StandardButton.Ok).setText("保存")
-        buttons.button(QDialogButtonBox.StandardButton.Cancel).setText("取消")
+        ok_button = buttons.button(QDialogButtonBox.StandardButton.Ok)
+        cancel_button = buttons.button(QDialogButtonBox.StandardButton.Cancel)
+        ok_button.setText("保存")
+        ok_button.setProperty("variant", "primary")
+        cancel_button.setText("取消")
         buttons.accepted.connect(self._validate_and_accept)
         buttons.rejected.connect(self.reject)
         layout.addWidget(buttons)
@@ -190,7 +265,7 @@ class _RuleDialog(QDialog):
         try:
             self.build_config()
         except ValueError as exc:
-            QMessageBox.warning(self, "配置不完整", str(exc))
+            show_warning(self, "配置不完整", str(exc))
             return
         self.accept()
 
@@ -235,75 +310,140 @@ class AutomationPage(QWidget):
         self.setObjectName("Page")
         self._db = db
         self._rule_ids: list[int] = []
+        self._tokens: ThemeTokens = LIGHT
 
         layout = QVBoxLayout(self)
-        layout.setContentsMargins(26, 22, 26, 18)
-        layout.setSpacing(16)
+        layout.setContentsMargins(24, 18, 24, 16)
+        layout.setSpacing(12)
 
-        header = QHBoxLayout()
-        title_box = QVBoxLayout()
-        title_box.setSpacing(2)
-        eyebrow = QLabel("AUTOMATION")
-        eyebrow.setObjectName("PageEyebrow")
-        title = QLabel("自动化")
-        title.setObjectName("PageTitle")
-        subtitle = QLabel(
-            "按直播间设置定时监控/录制、磁盘预警、自动归档与录制后处理；"
-            "规则在后台执行并保留历史"
-        )
-        subtitle.setObjectName("PageSubtitle")
-        subtitle.setWordWrap(True)
-        title_box.addWidget(eyebrow)
-        title_box.addWidget(title)
-        title_box.addWidget(subtitle)
-        header.addLayout(title_box, 1)
-        self.btn_add = QPushButton("新增规则…")
+        self.btn_refresh = QPushButton("刷新")
+        self.btn_refresh.setProperty("variant", "ghost")
+        self.btn_add = QPushButton("新增规则")
         self.btn_add.setProperty("variant", "primary")
-        self.btn_edit = QPushButton("编辑…")
-        self.btn_toggle = QPushButton("启用/停用")
+        self.btn_edit = QPushButton("编辑")
+        self.btn_toggle = QPushButton("启用 / 停用")
         self.btn_delete = QPushButton("删除")
         self.btn_delete.setProperty("variant", "danger")
-        self.btn_refresh = QPushButton("刷新")
         for button in (
+            self.btn_refresh,
             self.btn_add,
             self.btn_edit,
             self.btn_toggle,
             self.btn_delete,
-            self.btn_refresh,
         ):
-            header.addWidget(button)
-        layout.addLayout(header)
+            button.setCursor(Qt.CursorShape.PointingHandCursor)
+        layout.addWidget(
+            PageHeader(
+                "自动化",
+                "按直播间设置定时监控/录制、磁盘预警、自动归档与录制后处理；"
+                "规则在后台执行并保留历史。",
+                [
+                    self.btn_refresh,
+                    self.btn_delete,
+                    self.btn_toggle,
+                    self.btn_edit,
+                    self.btn_add,
+                ],
+                eyebrow="Automation",
+            )
+        )
 
+        rules_card = SectionCard(
+            title="规则列表",
+            subtitle="选中规则后可编辑、启用/停用或删除",
+            flush=True,
+        )
         self.table = QTableWidget(0, len(_RULE_COLUMNS))
         self.table.setHorizontalHeaderLabels(_RULE_COLUMNS)
         self.table.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectRows)
         self.table.setSelectionMode(QAbstractItemView.SelectionMode.SingleSelection)
         self.table.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
         self.table.verticalHeader().setVisible(False)
-        self.table.setAlternatingRowColors(True)
-        self.table.horizontalHeader().setSectionResizeMode(
-            QHeaderView.ResizeMode.ResizeToContents
+        self.table.verticalHeader().setDefaultSectionSize(LAYOUT.ROW_HEIGHT)
+        self.table.setAlternatingRowColors(False)
+        self.table.setShowGrid(False)
+        self.table.setMouseTracking(True)
+        self.table.setWordWrap(False)
+        self.table.setTextElideMode(Qt.TextElideMode.ElideRight)
+        self.table.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        header = self.table.horizontalHeader()
+        header.setFixedHeight(LAYOUT.HEADER_HEIGHT)
+        header.setHighlightSections(False)
+        header.setMinimumSectionSize(40)
+        header.setStretchLastSection(False)
+        for column, mode in (
+            (0, QHeaderView.ResizeMode.Fixed),
+            (1, QHeaderView.ResizeMode.Stretch),
+            (2, QHeaderView.ResizeMode.Fixed),
+            (3, QHeaderView.ResizeMode.Fixed),
+            (4, QHeaderView.ResizeMode.Fixed),
+            (5, QHeaderView.ResizeMode.Stretch),
+        ):
+            header.setSectionResizeMode(column, mode)
+        for column, width in ((0, 84), (2, 118), (3, 136), (4, 68)):
+            self.table.setColumnWidth(column, width)
+        self._rule_status_delegate = StatusPillDelegate(parent=self.table)
+        self.table.setItemDelegateForColumn(0, self._rule_status_delegate)
+        self.rules_empty = EmptyState(
+            "还没有自动化规则",
+            "创建一条规则来定时监控/录制、守护磁盘空间或自动整理录制。",
+            action_text="新增规则",
+            action_icon="add",
+            icon_name="automation",
+            compact=True,
         )
-        self.table.horizontalHeader().setSectionResizeMode(
-            1, QHeaderView.ResizeMode.Stretch
-        )
-        layout.addWidget(self.table, 3)
+        self.rules_stack = QStackedWidget()
+        self.rules_stack.addWidget(self.table)
+        self.rules_stack.addWidget(self.rules_empty)
+        rules_card.add_widget(self.rules_stack)
+        layout.addWidget(rules_card, 3)
 
-        history_header = QLabel("最近执行记录")
-        history_header.setObjectName("SectionTitle")
-        layout.addWidget(history_header)
+        runs_card = SectionCard(
+            title="最近执行记录",
+            subtitle="展示最近 300 条规则执行结果，时间已转换为本地时间",
+            flush=True,
+        )
         self.run_table = QTableWidget(0, len(_RUN_COLUMNS))
         self.run_table.setHorizontalHeaderLabels(_RUN_COLUMNS)
         self.run_table.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectRows)
         self.run_table.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
         self.run_table.verticalHeader().setVisible(False)
-        self.run_table.horizontalHeader().setSectionResizeMode(
-            QHeaderView.ResizeMode.ResizeToContents
+        self.run_table.verticalHeader().setDefaultSectionSize(LAYOUT.ROW_HEIGHT)
+        self.run_table.setAlternatingRowColors(False)
+        self.run_table.setShowGrid(False)
+        self.run_table.setMouseTracking(True)
+        self.run_table.setWordWrap(False)
+        self.run_table.setTextElideMode(Qt.TextElideMode.ElideRight)
+        self.run_table.setHorizontalScrollBarPolicy(
+            Qt.ScrollBarPolicy.ScrollBarAlwaysOff
         )
-        self.run_table.horizontalHeader().setSectionResizeMode(
-            3, QHeaderView.ResizeMode.Stretch
+        run_header = self.run_table.horizontalHeader()
+        run_header.setFixedHeight(LAYOUT.HEADER_HEIGHT)
+        run_header.setHighlightSections(False)
+        run_header.setMinimumSectionSize(40)
+        run_header.setStretchLastSection(False)
+        for column, mode in (
+            (0, QHeaderView.ResizeMode.Fixed),
+            (1, QHeaderView.ResizeMode.Stretch),
+            (2, QHeaderView.ResizeMode.Fixed),
+            (3, QHeaderView.ResizeMode.Stretch),
+        ):
+            run_header.setSectionResizeMode(column, mode)
+        self.run_table.setColumnWidth(0, 132)
+        self.run_table.setColumnWidth(2, 84)
+        self._run_status_delegate = StatusPillDelegate(parent=self.run_table)
+        self.run_table.setItemDelegateForColumn(2, self._run_status_delegate)
+        self.runs_empty = EmptyState(
+            "暂无执行记录",
+            "规则在后台触发后会在这里保留执行结果。",
+            icon_name="history",
+            compact=True,
         )
-        layout.addWidget(self.run_table, 2)
+        self.runs_stack = QStackedWidget()
+        self.runs_stack.addWidget(self.run_table)
+        self.runs_stack.addWidget(self.runs_empty)
+        runs_card.add_widget(self.runs_stack)
+        layout.addWidget(runs_card, 2)
 
         self.status_label = QLabel("")
         self.status_label.setObjectName("Muted")
@@ -315,6 +455,7 @@ class AutomationPage(QWidget):
         self.btn_delete.clicked.connect(self._delete_rule)
         self.btn_refresh.clicked.connect(self.reload)
         self.table.itemSelectionChanged.connect(self._sync_buttons)
+        self.rules_empty.action_requested.connect(self._add_rule)
         self._sync_buttons()
 
     # ---------- 数据加载 ----------
@@ -337,50 +478,77 @@ class AutomationPage(QWidget):
                 latest[int(rule_id)] = run
 
         self._rule_ids = []
-        self.table.setRowCount(len(rules))
-        for index, rule in enumerate(rules):
-            rule_id = int(rule["id"])
-            self._rule_ids.append(rule_id)
-            room_id = rule.get("room_id")
-            scope = (
-                room_names.get(int(room_id), f"房间 {room_id}")
-                if room_id is not None
-                else "全部直播间"
-            )
-            latest_run = latest.get(rule_id)
-            if latest_run is None:
-                latest_text = "--"
-            else:
-                latest_text = (
-                    f"{_RUN_STATUS_LABELS.get(latest_run.get('status'), latest_run.get('status'))}"
-                    f" · {latest_run.get('finished_at') or latest_run.get('started_at') or ''}"
+        self.table.setUpdatesEnabled(False)
+        try:
+            self.table.setRowCount(len(rules))
+            for index, rule in enumerate(rules):
+                rule_id = int(rule["id"])
+                self._rule_ids.append(rule_id)
+                room_id = rule.get("room_id")
+                scope = (
+                    room_names.get(int(room_id), f"房间 {room_id}")
+                    if room_id is not None
+                    else "全部直播间"
                 )
-            values = (
-                "启用" if rule.get("enabled") else "停用",
-                str(rule.get("name") or ""),
-                RULE_TYPE_LABELS.get(str(rule.get("rule_type")), str(rule.get("rule_type"))),
-                scope,
-                str(rule.get("priority") or ""),
-                latest_text,
-            )
-            for column, text in enumerate(values):
-                item = QTableWidgetItem(text)
-                if column == 0:
-                    item.setData(Qt.ItemDataRole.UserRole, rule_id)
-                self.table.setItem(index, column, item)
+                latest_run = latest.get(rule_id)
+                if latest_run is None:
+                    latest_text = "尚未执行"
+                else:
+                    latest_text = (
+                        f"{_RUN_STATUS_LABELS.get(latest_run.get('status'), latest_run.get('status'))}"
+                        f" · {_local_time(latest_run.get('finished_at') or latest_run.get('started_at'))}"
+                    )
+                enabled = bool(rule.get("enabled"))
+                values = (
+                    "启用" if enabled else "停用",
+                    str(rule.get("name") or ""),
+                    RULE_TYPE_LABELS.get(
+                        str(rule.get("rule_type")), str(rule.get("rule_type"))
+                    ),
+                    scope,
+                    str(rule.get("priority") or ""),
+                    latest_text,
+                )
+                for column, text in enumerate(values):
+                    item = QTableWidgetItem(text)
+                    item.setToolTip(text)
+                    if column == 0:
+                        item.setData(Qt.ItemDataRole.UserRole, rule_id)
+                        item.setData(PILL_TONE_ROLE, "success" if enabled else "neutral")
+                    self.table.setItem(index, column, item)
+        finally:
+            self.table.setUpdatesEnabled(True)
+        self.rules_stack.setCurrentWidget(
+            self.table if rules else self.rules_empty
+        )
 
-        self.run_table.setRowCount(len(runs))
         rule_names = {int(rule["id"]): str(rule.get("name") or "") for rule in rules}
-        for index, run in enumerate(runs):
-            rule_id = run.get("rule_id")
-            values = (
-                str(run.get("finished_at") or run.get("started_at") or ""),
-                rule_names.get(int(rule_id), "已删除规则") if rule_id is not None else "--",
-                _RUN_STATUS_LABELS.get(run.get("status"), str(run.get("status") or "")),
-                str(run.get("message") or ""),
-            )
-            for column, text in enumerate(values):
-                self.run_table.setItem(index, column, QTableWidgetItem(text))
+        self.run_table.setUpdatesEnabled(False)
+        try:
+            self.run_table.setRowCount(len(runs))
+            for index, run in enumerate(runs):
+                rule_id = run.get("rule_id")
+                status_key = str(run.get("status") or "")
+                values = (
+                    _local_time(run.get("finished_at") or run.get("started_at")),
+                    rule_names.get(int(rule_id), "已删除规则")
+                    if rule_id is not None
+                    else "--",
+                    _RUN_STATUS_LABELS.get(status_key, status_key),
+                    str(run.get("message") or ""),
+                )
+                for column, text in enumerate(values):
+                    item = QTableWidgetItem(text)
+                    item.setToolTip(text)
+                    if column == 2:
+                        item.setData(
+                            PILL_TONE_ROLE,
+                            _RUN_STATUS_TONES.get(status_key, "neutral"),
+                        )
+                    self.run_table.setItem(index, column, item)
+        finally:
+            self.run_table.setUpdatesEnabled(True)
+        self.runs_stack.setCurrentWidget(self.run_table if runs else self.runs_empty)
         if not self.status_label.text():
             self.status_label.setText(f"共 {len(rules)} 条规则，{len(runs)} 条执行记录")
         self._sync_buttons()
@@ -419,7 +587,7 @@ class AutomationPage(QWidget):
             self._db.create_automation_rule(**values)
         except Exception as exc:  # noqa: BLE001
             logger.exception("新增自动化规则失败")
-            QMessageBox.warning(self, "保存失败", str(exc))
+            show_warning(self, "保存失败", str(exc))
             return
         self.status_label.setText("规则已创建")
         self.reload()
@@ -442,7 +610,7 @@ class AutomationPage(QWidget):
             )
         except Exception as exc:  # noqa: BLE001
             logger.exception("更新自动化规则失败")
-            QMessageBox.warning(self, "保存失败", str(exc))
+            show_warning(self, "保存失败", str(exc))
             return
         self.status_label.setText("规则已更新")
         self.reload()
@@ -465,14 +633,14 @@ class AutomationPage(QWidget):
         rule = self._selected_rule()
         if rule is None:
             return
-        answer = QMessageBox.question(
+        if not ask_confirm(
             self,
             "删除规则",
             f"确定删除规则“{rule.get('name')}”吗？执行历史将保留。",
-            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
-            QMessageBox.StandardButton.No,
-        )
-        if answer != QMessageBox.StandardButton.Yes:
+            ok_text="删除",
+            cancel_text="取消",
+            danger=True,
+        ):
             return
         try:
             self._db.delete_automation_rule(int(rule["id"]))
@@ -482,3 +650,15 @@ class AutomationPage(QWidget):
             return
         self.status_label.setText("规则已删除")
         self.reload()
+
+    def set_theme_tokens(self, tokens: ThemeTokens) -> None:
+        self._tokens = tokens
+        self._rule_status_delegate.set_theme_tokens(tokens)
+        self._run_status_delegate.set_theme_tokens(tokens)
+        self.rules_empty.set_theme_tokens(tokens)
+        self.runs_empty.set_theme_tokens(tokens)
+        self.btn_refresh.setIcon(icons.icon("refresh", tokens.text_secondary, 16))
+        self.btn_add.setIcon(icons.icon("add", "#FFFFFF", 16))
+        self.btn_edit.setIcon(icons.icon("edit", tokens.text_secondary, 16))
+        self.btn_toggle.setIcon(icons.icon("play", tokens.text_secondary, 16))
+        self.btn_delete.setIcon(icons.icon("delete", tokens.danger, 16))

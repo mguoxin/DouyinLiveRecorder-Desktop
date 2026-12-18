@@ -365,8 +365,9 @@ class RecordingService(QObject):
         room_id: Optional[int] = None,
         limit: int = 200,
     ) -> list[dict]:
-        """返回录制历史（最近优先），供界面只读展示。"""
-        return self._db.list_recordings(room_id=room_id, limit=limit)
+        """返回录制历史（最近优先），附带最新后处理状态，供界面只读展示。"""
+        rows = self._db.list_recordings(room_id=room_id, limit=limit)
+        return self._db.attach_postprocess_to_recordings(rows)
 
     def recover_interrupted_recordings(self) -> int:
         """把遗留 recording 记录标记为 interrupted，并按磁盘实际大小回填。"""

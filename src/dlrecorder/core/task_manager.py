@@ -152,13 +152,19 @@ class MonitorWorker(QThread):
         interval: float,
         session_starter: Optional[Callable[[int], int]] = None,
         session_ender: Optional[Callable[[int, str, Optional[str]], None]] = None,
+        interval_provider: Optional[Callable[[], float]] = None,
     ) -> None:
         """从 GUI 线程调用，在事件循环中启动监控并绑定 Session。"""
         if not self._loop_ready.wait(timeout=5.0):
             raise RuntimeError("事件循环未启动")
         asyncio.run_coroutine_threadsafe(
             self._start_monitor(
-                room, parser, interval, session_starter, session_ender
+                room,
+                parser,
+                interval,
+                session_starter,
+                session_ender,
+                interval_provider,
             ),
             self._loop,
         )
@@ -170,6 +176,7 @@ class MonitorWorker(QThread):
         interval: float,
         session_starter: Optional[Callable[[int], int]],
         session_ender: Optional[Callable[[int, str, Optional[str]], None]],
+        interval_provider: Optional[Callable[[], float]] = None,
     ) -> None:
         if room.id is None:
             return
@@ -202,6 +209,7 @@ class MonitorWorker(QThread):
                 stop_evt,
                 session_id,
                 session_ender,
+                interval_provider,
             )
         )
         # 已请求停止的旧任务允许被替换；其完成回调会核对 task_id。
@@ -224,6 +232,7 @@ class MonitorWorker(QThread):
         stop_evt: asyncio.Event,
         session_id: Optional[int],
         session_ender: Optional[Callable[[int, str, Optional[str]], None]],
+        interval_provider: Optional[Callable[[], float]] = None,
     ) -> None:
         session_status = "stopped"
         session_error: Optional[str] = None
@@ -288,11 +297,23 @@ class MonitorWorker(QThread):
                     current = self._tasks.get(room.id)
                     if current is not None and current.task_id == task_id:
                         current.active_token = None
-                # 可中断的等待
-                try:
-                    await asyncio.wait_for(stop_evt.wait(), timeout=interval)
-                except asyncio.TimeoutError:
-                    pass
+                # 可中断的等待：按当前间隔休眠，监控间隔被修改时及时按新间隔生效。
+                cycle_done = asyncio.get_running_loop().time()
+                while not stop_evt.is_set():
+                    current_interval = (
+                        interval_provider() if interval_provider is not None else interval
+                    )
+                    remaining = max(0.02, float(current_interval)) - (
+                        asyncio.get_running_loop().time() - cycle_done
+                    )
+                    if remaining <= 0:
+                        break
+                    try:
+                        await asyncio.wait_for(
+                            stop_evt.wait(), timeout=min(remaining, 0.5)
+                        )
+                    except asyncio.TimeoutError:
+                        pass
         except asyncio.CancelledError:
             session_status = "interrupted"
             session_error = "监控任务被取消"

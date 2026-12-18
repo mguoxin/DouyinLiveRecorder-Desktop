@@ -8,25 +8,26 @@ from dlrecorder.presentation.theme import (
 )
 
 
-def test_dark_tokens_match_approved_scheme_a() -> None:
-    assert DARK.bg == "#101827"
-    assert DARK.surface == "#151F30"
-    assert DARK.surface_alt == "#1B2638"
-    assert DARK.elevated == "#243249"
-    assert DARK.accent == "#8065E8"
-    assert DARK.accent_fg == "#A78BFA"
-    assert DARK.text == "#F1F5F9"
-    assert DARK.text_secondary == "#A8B6CA"
-    assert DARK.border == "#2C3A4F"
-    assert DARK.success == "#3DDC97"
+def test_dark_tokens_match_approved_blue_fluent_scheme() -> None:
+    assert DARK.bg == "#0F141B"
+    assert DARK.surface == "#151C26"
+    assert DARK.surface_alt == "#1B2431"
+    assert DARK.elevated == "#202B3A"
+    assert DARK.accent == "#3B82F6"
+    assert DARK.accent_fg == "#93C5FD"
+    assert DARK.text == "#EDF2F7"
+    assert DARK.text_secondary == "#A8B5C7"
+    assert DARK.border == "#263241"
+    assert DARK.success == "#4ADE80"
     assert DARK.danger == "#F87171"
-    assert DARK.warning == "#F0B429"
+    assert DARK.warning == "#FBBF24"
 
 
 def test_default_theme_is_dark_and_light_keeps_brand_accent() -> None:
     assert DEFAULT_MODE == MODE_DARK
     assert THEME_MODES == ("system", "light", "dark")
-    # 浅色主题必须是同一紫色品牌的浅色适配，而不是另一套品牌色。
-    assert LIGHT.accent == "#6C4FD8"
+    # 浅色主题必须是同一蓝色品牌的清爽中性适配，而不是另一套品牌色。
+    assert LIGHT.accent == "#2563EB"
+    assert LIGHT.bg == "#F5F7FA"
     assert LIGHT.bg.lstrip("#")[:2] > DARK.bg.lstrip("#")[:2]  # 亮度更高
     assert LIGHT.text != DARK.text

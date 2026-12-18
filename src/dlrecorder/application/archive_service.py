@@ -40,6 +40,7 @@ logger = logging.getLogger(__name__)
 
 FreeSpaceProvider = Callable[[Path], Optional[float]]
 SettingsProvider = Callable[[], ArchiveSettings]
+DeleteSourceGuard = Callable[[int], bool]
 
 DEFAULT_MAX_ATTEMPTS = 3
 _PENDING_STATES = ("pending", "copying", "verifying")
@@ -90,6 +91,7 @@ class ArchiveService(QObject):
         *,
         settings_provider: SettingsProvider,
         free_space_provider: FreeSpaceProvider = free_space_mb,
+        delete_source_guard: Optional[DeleteSourceGuard] = None,
         on_event: Optional[Callable[[int, dict], None]] = None,
         max_attempts: int = DEFAULT_MAX_ATTEMPTS,
         parent: Optional[QObject] = None,
@@ -98,6 +100,7 @@ class ArchiveService(QObject):
         self._db = db
         self._settings_provider = settings_provider
         self._free_space_provider = free_space_provider
+        self._delete_source_guard = delete_source_guard
         self._on_event = on_event
         self._max_attempts = max(1, int(max_attempts))
 
@@ -354,6 +357,18 @@ class ArchiveService(QObject):
 
     def _delete_source(self, recording_id: int, source: Path, target: Path) -> None:
         """仅在目标已验证后删除源文件；失败只记录，不改变已归档状态。"""
+        if self._delete_source_guard is not None:
+            try:
+                allowed = bool(self._delete_source_guard(recording_id))
+            except Exception:  # noqa: BLE001 - 守卫失败按保留源文件处理
+                logger.exception("归档删除源文件守卫异常 recording_id=%s", recording_id)
+                allowed = False
+            if not allowed:
+                logger.info(
+                    "归档完成但源文件受保留策略以及后处理状态保护，未删除 recording_id=%s",
+                    recording_id,
+                )
+                return
         try:
             if source.resolve() == target.resolve():
                 return

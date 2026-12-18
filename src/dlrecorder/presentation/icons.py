@@ -3,11 +3,12 @@
 设计规范：
 - 20×20 画布、1.6px 圆头线条、2..18 安全区，确保 16px 下仍清晰。
 - 单色描边图标跟随主题令牌着色，悬停/选中/禁用由调用方分状态生成。
-- 主图标为独立品牌标识：紫色渐变圆角底 + 白色播放三角 + 录制指示点，
-  不使用抖音官方标识，也不复制 BiliRecorder 的 Logo。
+- 主图标为 D-Loop 原创品牌标识：透明轮廓的蓝色 D 形直播回环、
+  真实镂空的内部孔洞与青色播放楔形；无方形底板，不复制任何第三方品牌形象。
 """
 from __future__ import annotations
 
+import math
 import struct
 from pathlib import Path
 
@@ -25,9 +26,12 @@ from PySide6.QtGui import (
 
 _CACHE: dict[tuple[str, str, int], QPixmap] = {}
 
-BRAND_TOP = "#8B6CF0"
-BRAND_BOTTOM = "#5B3FC4"
-BRAND_DEEP = "#2B1E5C"
+BRAND_TOP = "#4FA8FF"
+BRAND_MID = "#2563EB"
+BRAND_BOTTOM = "#1D4FD7"
+BRAND_CORE_TOP = "#7DE8FF"
+BRAND_CORE_BOTTOM = "#0EA5E9"
+BRAND_DEEP = "#0B2A66"
 
 
 def _render(name: str, color: str, size: int, scale: int = 2) -> QPixmap:
@@ -289,6 +293,107 @@ def _draw(painter: QPainter, name: str, color: QColor) -> None:
         _polyline(painter, [(11.4, 5.4), (16.0, 10.0), (11.4, 14.6)])
     elif name == "chevron-down":
         _polyline(painter, [(5.4, 8.0), (10.0, 12.6), (14.6, 8.0)])
+    elif name == "chevron-up":
+        _polyline(painter, [(5.4, 12.0), (10.0, 7.4), (14.6, 12.0)])
+    elif name == "chevron-left":
+        _polyline(painter, [(12.4, 5.4), (7.8, 10.0), (12.4, 14.6)])
+    elif name == "chevron-right":
+        _polyline(painter, [(7.6, 5.4), (12.2, 10.0), (7.6, 14.6)])
+    elif name == "dashboard":
+        _rounded(painter, 3.0, 3.0, 5.8, 6.6, 1.4)
+        _rounded(painter, 11.2, 3.0, 5.8, 4.2, 1.4)
+        _rounded(painter, 3.0, 11.2, 5.8, 5.8, 1.4)
+        _rounded(painter, 11.2, 8.8, 5.8, 8.2, 1.4)
+    elif name in ("users", "rooms"):
+        painter.drawEllipse(QRectF(4.2, 3.4, 5.4, 5.4))
+        painter.drawArc(QRectF(2.6, 9.2, 8.8, 8.2), 20 * 16, 140 * 16)
+        painter.drawEllipse(QRectF(11.6, 4.4, 4.4, 4.4))
+        painter.drawArc(QRectF(11.2, 9.6, 6.6, 6.6), 10 * 16, 120 * 16)
+    elif name == "panel-left":
+        _rounded(painter, 2.6, 3.4, 14.8, 13.2, 2.2)
+        painter.drawLine(QPointF(7.8, 3.6), QPointF(7.8, 16.4))
+    elif name == "panel-right":
+        _rounded(painter, 2.6, 3.4, 14.8, 13.2, 2.2)
+        painter.drawLine(QPointF(12.2, 3.6), QPointF(12.2, 16.4))
+    elif name == "filter":
+        _polyline(
+            painter,
+            [(3.0, 5.0), (17.0, 5.0), (11.6, 10.6), (11.6, 15.6), (8.4, 16.8), (8.4, 10.6), (3.0, 5.0)],
+        )
+    elif name == "calendar":
+        _rounded(painter, 3.0, 4.6, 14.0, 12.4, 2.0)
+        painter.drawLine(QPointF(3.0, 8.4), QPointF(17.0, 8.4))
+        painter.drawLine(QPointF(6.8, 2.8), QPointF(6.8, 5.4))
+        painter.drawLine(QPointF(13.2, 2.8), QPointF(13.2, 5.4))
+        painter.setBrush(color)
+        painter.setPen(Qt.PenStyle.NoPen)
+        for x, y in ((6.6, 11.4), (10.0, 11.4), (13.4, 11.4), (6.6, 14.0), (10.0, 14.0)):
+            painter.drawEllipse(QPointF(x, y), 0.8, 0.8)
+    elif name == "sort":
+        painter.drawLine(QPointF(7.2, 4.4), QPointF(7.2, 15.6))
+        _polyline(painter, [(4.6, 7.0), (7.2, 4.4), (9.8, 7.0)])
+        painter.drawLine(QPointF(12.8, 15.6), QPointF(12.8, 4.4))
+        _polyline(painter, [(10.2, 13.0), (12.8, 15.6), (15.4, 13.0)])
+    elif name == "star":
+        points = []
+        for index in range(10):
+            radius = 7.0 if index % 2 == 0 else 3.1
+            angle = -math.pi / 2 + index * math.pi / 5
+            points.append(
+                QPointF(10.0 + radius * math.cos(angle), 10.0 + radius * math.sin(angle))
+            )
+        painter.setBrush(color)
+        painter.setPen(Qt.PenStyle.NoPen)
+        painter.drawPolygon(QPolygonF(points))
+    elif name == "pause":
+        painter.setBrush(color)
+        painter.setPen(Qt.PenStyle.NoPen)
+        painter.drawRoundedRect(QRectF(5.2, 4.6, 3.2, 10.8), 1.0, 1.0)
+        painter.drawRoundedRect(QRectF(11.6, 4.6, 3.2, 10.8), 1.0, 1.0)
+    elif name == "database":
+        painter.drawEllipse(QRectF(3.4, 3.4, 13.2, 4.6))
+        painter.drawLine(QPointF(3.4, 5.7), QPointF(3.4, 14.3))
+        painter.drawLine(QPointF(16.6, 5.7), QPointF(16.6, 14.3))
+        painter.drawArc(QRectF(3.4, 7.4, 13.2, 4.6), 180 * 16, 180 * 16)
+        painter.drawArc(QRectF(3.4, 10.8, 13.2, 4.6), 180 * 16, 180 * 16)
+    elif name == "activity":
+        _polyline(
+            painter,
+            [(2.4, 10.6), (6.2, 10.6), (8.2, 5.4), (11.8, 15.0), (13.8, 10.6), (17.6, 10.6)],
+        )
+    elif name == "sparkles":
+        for cx, cy, r in ((8.0, 8.2, 4.2), (14.8, 13.8, 2.6)):
+            _polyline(
+                painter,
+                [(cx, cy - r), (cx + r * 0.34, cy - r * 0.34), (cx + r, cy),
+                 (cx + r * 0.34, cy + r * 0.34), (cx, cy + r),
+                 (cx - r * 0.34, cy + r * 0.34), (cx - r, cy),
+                 (cx - r * 0.34, cy - r * 0.34), (cx, cy - r)],
+            )
+    elif name == "more":
+        painter.setBrush(color)
+        painter.setPen(Qt.PenStyle.NoPen)
+        for x in (5.0, 10.0, 15.0):
+            painter.drawEllipse(QPointF(x, 10.0), 1.25, 1.25)
+    elif name == "list":
+        for y in (5.4, 10.0, 14.6):
+            painter.setBrush(color)
+            painter.setPen(Qt.PenStyle.NoPen)
+            painter.drawEllipse(QPointF(4.6, y), 1.1, 1.1)
+            painter.setBrush(Qt.BrushStyle.NoBrush)
+            painter.setPen(_pen(color))
+            painter.drawLine(QPointF(7.6, y), QPointF(16.4, y))
+    elif name == "key":
+        painter.drawEllipse(QRectF(3.0, 6.2, 6.8, 6.8))
+        painter.drawLine(QPointF(9.8, 9.6), QPointF(17.0, 9.6))
+        painter.drawLine(QPointF(13.8, 9.6), QPointF(13.8, 12.4))
+        painter.drawLine(QPointF(16.6, 9.6), QPointF(16.6, 12.8))
+    elif name == "shield-check":
+        _polyline(
+            painter,
+            [(10.0, 2.8), (16.2, 5.4), (16.2, 9.9), (10.0, 17.2), (3.8, 9.9), (3.8, 5.4), (10.0, 2.8)],
+        )
+        _polyline(painter, [(7.0, 9.9), (9.2, 12.1), (13.2, 7.6)])
     else:
         painter.drawEllipse(QRectF(4.6, 4.6, 10.8, 10.8))
 
@@ -335,33 +440,54 @@ def stateful_icon(
 
 
 def _logo_pixmap(size: int, scale: int = 2) -> QPixmap:
-    """原创主图标：紫色渐变圆角底 + 白色播放三角 + 录制指示点。"""
+    """D-Loop 原创主图标：透明 D 形信号回环 + 镂空中心 + 青色播放楔形。
+
+    与 ``assets/brand/app-icon.svg`` 使用同一几何坐标（512 画布映射到 20 单位）。
+    没有完整方形底板，轮廓外与内部孔洞均保持真实透明。
+    """
     pixmap = QPixmap(size * scale, size * scale)
     pixmap.fill(Qt.GlobalColor.transparent)
     pixmap.setDevicePixelRatio(float(scale))
     painter = QPainter(pixmap)
     painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
     painter.scale(size / 20.0, size / 20.0)
+    painter.scale(1.0 / 25.6, 1.0 / 25.6)  # 512 坐标 -> 20 逻辑单位
 
-    gradient = QLinearGradient(0.0, 0.0, 20.0, 20.0)
-    gradient.setColorAt(0.0, QColor(BRAND_TOP))
-    gradient.setColorAt(1.0, QColor(BRAND_BOTTOM))
-    painter.setPen(Qt.PenStyle.NoPen)
-    painter.setBrush(gradient)
-    painter.drawRoundedRect(QRectF(0.4, 0.4, 19.2, 19.2), 5.4, 5.4)
+    ring_gradient = QLinearGradient(112.0, 72.0, 402.0, 438.0)
+    ring_gradient.setColorAt(0.0, QColor(BRAND_TOP))
+    ring_gradient.setColorAt(0.52, QColor(BRAND_MID))
+    ring_gradient.setColorAt(1.0, QColor(BRAND_BOTTOM))
+    ring_pen = QPen(ring_gradient, 68.0)
+    ring_pen.setCapStyle(Qt.PenCapStyle.RoundCap)
+    ring_pen.setJoinStyle(Qt.PenJoinStyle.RoundJoin)
+    painter.setPen(ring_pen)
+    painter.setBrush(Qt.BrushStyle.NoBrush)
+    d_path = QPainterPath()
+    d_path.moveTo(232.0, 408.0)
+    d_path.lineTo(188.0, 408.0)
+    d_path.quadTo(136.0, 408.0, 136.0, 356.0)
+    d_path.lineTo(136.0, 156.0)
+    d_path.quadTo(136.0, 104.0, 188.0, 104.0)
+    d_path.lineTo(232.0, 104.0)
+    d_path.cubicTo(316.0, 104.0, 384.0, 172.0, 384.0, 256.0)
+    d_path.cubicTo(384.0, 340.0, 316.0, 408.0, 232.0, 408.0)
+    d_path.closeSubpath()
+    painter.drawPath(d_path)
 
-    # 顶部高光，避免纯色块在大尺寸下显得平板。
-    painter.setBrush(QColor(255, 255, 255, 26))
-    painter.drawRoundedRect(QRectF(1.2, 1.2, 17.6, 7.0), 4.4, 4.4)
-
-    # 白色播放三角：录制/捕获语义。
-    painter.setBrush(QColor("#FFFFFF"))
-    painter.drawPolygon(
-        QPolygonF([QPointF(7.0, 5.0), QPointF(15.0, 10.0), QPointF(7.0, 15.0)])
-    )
-    # 右下角录制指示点：与暂停/停止区分，缩小后仍保留品牌识别。
-    painter.setBrush(QColor("#FF6B8A"))
-    painter.drawEllipse(QPointF(15.9, 15.9), 1.9, 1.9)
+    core_gradient = QLinearGradient(226.0, 204.0, 318.0, 310.0)
+    core_gradient.setColorAt(0.0, QColor(BRAND_CORE_TOP))
+    core_gradient.setColorAt(1.0, QColor(BRAND_CORE_BOTTOM))
+    core_pen = QPen(core_gradient, 22.0)
+    core_pen.setCapStyle(Qt.PenCapStyle.RoundCap)
+    core_pen.setJoinStyle(Qt.PenJoinStyle.RoundJoin)
+    painter.setPen(core_pen)
+    painter.setBrush(core_gradient)
+    core_path = QPainterPath()
+    core_path.moveTo(226.0, 207.0)
+    core_path.lineTo(226.0, 305.0)
+    core_path.lineTo(307.0, 256.0)
+    core_path.closeSubpath()
+    painter.drawPath(core_path)
     painter.end()
     return pixmap
 
@@ -373,7 +499,7 @@ def logo_pixmap(size: int) -> QPixmap:
 
 def app_icon() -> QIcon:
     result = QIcon()
-    for size in (16, 20, 24, 32, 48, 64, 128, 256):
+    for size in (16, 20, 24, 32, 40, 48, 64, 128, 256):
         result.addPixmap(_logo_pixmap(size, 1))
         result.addPixmap(_logo_pixmap(size, 2))
     return result
@@ -407,7 +533,7 @@ def _exact_logo_pixmap(size: int) -> QPixmap:
     return target
 
 
-def export_ico(path: str | Path, sizes: tuple[int, ...] = (16, 24, 32, 48, 64, 128, 256)) -> Path:
+def export_ico(path: str | Path, sizes: tuple[int, ...] = (16, 20, 24, 32, 40, 48, 64, 128, 256)) -> Path:
     """把主图标写成 Windows 多尺寸 ICO（PNG 压缩帧，无需 Pillow）。"""
     target = Path(path)
     target.parent.mkdir(parents=True, exist_ok=True)

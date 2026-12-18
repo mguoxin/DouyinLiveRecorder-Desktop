@@ -11,7 +11,7 @@ import time
 from pathlib import Path
 from typing import Any, Callable, Optional
 
-from PySide6.QtCore import Qt
+from PySide6.QtCore import QCoreApplication, QEvent, Qt, QTimer
 from PySide6.QtGui import QGuiApplication
 from PySide6.QtWidgets import QApplication
 
@@ -35,6 +35,7 @@ from ..presentation.theme import ThemeManager, install_chinese_translations
 from .archive_service import ArchiveService
 from .media_probe_service import MediaProbeService
 from .monitor_service import MonitorService
+from .postprocess_service import PostProcessService
 from .recording_service import RecordingService, StreamRefresh
 from .rule_engine import RuleActions, RuleEngine
 from .settings_service import AppSettings, SettingsService
@@ -42,6 +43,12 @@ from .settings_service import AppSettings, SettingsService
 logger = logging.getLogger(__name__)
 
 AUTO_RECORD_SETTING = "recording.auto_start"
+# 连续确认下播次数：单次离线解析或短暂断流不立即停止录制。
+OFFLINE_CONFIRM_POLLS = 2
+# 自动录制启动失败后的指数退避上限（秒）。
+AUTO_RECORD_RETRY_DELAYS = (2.0, 5.0, 10.0, 20.0, 30.0)
+# 监控任务监督周期（毫秒）：仅重启未暂停但意外退出的自动监控任务。
+MONITOR_SUPERVISOR_INTERVAL_MS = 10_000
 
 
 def _default_base_dir() -> Path:
@@ -154,10 +161,14 @@ class Application:
             quality=current.quality, cookie_provider=self.settings.load_cookie
         )
         logger.info("解析器: %s，清晰度=%s", type(self.parser).__name__, current.quality)
+        self._auto_record = self.db.get_setting(AUTO_RECORD_SETTING, "1") == "1"
         self.service = MonitorService(
             self.db,
             self.parser,
             monitor_interval_s=current.monitor_interval_s,
+            auto_start_monitors=False,
+            default_auto_monitor=current.auto_monitor_default,
+            default_auto_record=self._auto_record,
         )
         self.service.load_rooms()
 
@@ -177,7 +188,9 @@ class Application:
         self.recording = RecordingService(self.db, **options)
         self._current_settings = current
         self.archive = ArchiveService(
-            self.db, settings_provider=self._archive_settings
+            self.db,
+            settings_provider=self._archive_settings,
+            delete_source_guard=self._archive_delete_allowed,
         )
         self.archive.recover_pending()
         self.media = MediaProbeService(
@@ -186,10 +199,23 @@ class Application:
             prober_factory=self._build_prober,
         )
         self.media.enqueue_pending()
-        self._auto_record = self.db.get_setting(AUTO_RECORD_SETTING, "0") == "1"
+        self.postprocess = PostProcessService(
+            self.db,
+            ffmpeg_path=current.ffmpeg_path,
+            diagnostics_dir=self.config.log_dir,
+            free_space_provider=free_space_mb,
+        )
+        self.postprocess.recover_pending()
         self._auto_pending: set[int] = set()
         # 用户手动停止过录制的房间：在下一次确认下播或再次手动开始前不再自动启动。
         self._auto_suppressed: set[int] = set()
+        # 离线确认计数、自动启动失败退避与监控任务监督状态。
+        self._offline_streak: dict[int, int] = {}
+        self._auto_failures: dict[int, int] = {}
+        self._auto_retry_at: dict[int, float] = {}
+        self._supervisor_retry_at: dict[int, float] = {}
+        self._supervisor_failures: dict[int, int] = {}
+        self._monitor_timer: Optional[QTimer] = None
         # 规则引擎最近一次启动请求的时间，避免异步启动期间重复请求。
         self._rule_requested: dict[tuple[str, int], float] = {}
         self._shutdown_done = False
@@ -205,6 +231,7 @@ class Application:
             theme_manager=self.theme,
             log_dir=self.config.log_dir,
             media_service=self.media,
+            postprocess_service=self.postprocess,
         )
         self.main_window.auto_record_toggled.connect(self._set_auto_record)
         self.main_window.recording_stop_requested.connect(
@@ -216,6 +243,62 @@ class Application:
                 self.main_window.automation_page.on_run_recorded
             )
         self.rules.start()
+        self._start_auto_monitors()
+        self._start_monitor_supervisor()
+        sync_ui = getattr(self.main_window, "_sync_all_room_monitor_ui", None)
+        if callable(sync_ui):
+            QTimer.singleShot(200, sync_ui)
+
+    # ------------------------------------------------------------------
+    # 自动监控恢复与监督
+    # ------------------------------------------------------------------
+    def _start_auto_monitors(self) -> None:
+        started = 0
+        for room_id in self.service.auto_monitor_room_ids():
+            try:
+                self.service.start_monitor(room_id, persist=False)
+                started += 1
+            except Exception:  # noqa: BLE001 - 单个主播恢复失败不影响其他主播
+                logger.exception("启动自动监控失败 room_id=%s", room_id)
+        if started:
+            logger.info("已自动恢复 %s 位主播的监控", started)
+
+    def _start_monitor_supervisor(self) -> None:
+        timer = QTimer(self.qt_app)
+        timer.setInterval(MONITOR_SUPERVISOR_INTERVAL_MS)
+        timer.timeout.connect(self._supervise_monitors)
+        timer.start()
+        self._monitor_timer = timer
+
+    def _supervise_monitors(self) -> None:
+        """恢复意外退出且未被用户暂停的自动监控任务（带退避，不无限快速重启）。"""
+        if self._shutdown_done:
+            return
+        now = time.monotonic()
+        for room_id in self.service.auto_monitor_room_ids():
+            if self.service.is_monitoring(room_id):
+                self._supervisor_failures.pop(room_id, None)
+                self._supervisor_retry_at.pop(room_id, None)
+                continue
+            if now < self._supervisor_retry_at.get(room_id, 0.0):
+                continue
+            failures = self._supervisor_failures.get(room_id, 0) + 1
+            self._supervisor_failures[room_id] = failures
+            delay = AUTO_RECORD_RETRY_DELAYS[
+                min(failures - 1, len(AUTO_RECORD_RETRY_DELAYS) - 1)
+            ]
+            self._supervisor_retry_at[room_id] = now + max(
+                delay, MONITOR_SUPERVISOR_INTERVAL_MS / 1000.0
+            )
+            try:
+                self.service.start_monitor(room_id, persist=False)
+                logger.warning(
+                    "监控任务意外停止，已自动恢复 room_id=%s 第 %s 次",
+                    room_id,
+                    failures,
+                )
+            except Exception:  # noqa: BLE001
+                logger.exception("监督恢复监控失败 room_id=%s", room_id)
 
     def _refresh_stream(self, web_rid: str) -> StreamRefresh:
         """重新解析房间，供录制中断后的自动续录使用（在录制线程中同步调用）。"""
@@ -245,28 +328,66 @@ class Application:
             logger.info("自动录制已启用")
 
     def _on_room_state_updated(self, room_id: int, snapshot: dict) -> None:
-        """确认直播且自动录制开启时启动录制（每个房间只请求一次）。"""
-        if not self._auto_record:
-            return
+        """确认开播自动录制、确认下播自动停止；网络/接口异常不会推进下播判断。"""
         confirmed = snapshot.get("last_confirmed_room_state")
         if confirmed == "OFFLINE_CONFIRMED":
-            # 确认下播后解除手动停止抑制：下次开播仍可自动录制。
+            # 首次离线即解除手动停止抑制（下一次开播可自动录制），
+            # 但只有连续多次确认下播才真正停止录制，避免短暂离线误停。
             self._auto_suppressed.discard(room_id)
+            self._auto_retry_at.pop(room_id, None)
+            self._auto_failures.pop(room_id, None)
+            streak = self._offline_streak.get(room_id, 0) + 1
+            self._offline_streak[room_id] = streak
+            if streak < OFFLINE_CONFIRM_POLLS:
+                if self.recording.is_recording(room_id):
+                    logger.info(
+                        "房间 %s 检测到可能下播（%s/%s），等待再次确认",
+                        room_id,
+                        streak,
+                        OFFLINE_CONFIRM_POLLS,
+                    )
+                return
+            self._offline_streak.pop(room_id, None)
             if self.recording.is_recording(room_id):
-                logger.info("房间 %s 已确认下播，停止自动录制", room_id)
+                logger.info("房间 %s 已连续确认下播，自动停止录制", room_id)
                 self.recording.stop_recording(room_id)
             return
         if confirmed != "LIVE":
+            self._offline_streak.pop(room_id, None)
+            return
+        self._offline_streak.pop(room_id, None)
+        if not self._auto_record:
+            return
+        room = self.service.get_room(room_id)
+        if room is not None and not room.auto_record:
             return
         if room_id in self._auto_suppressed:
             return
         if room_id in self._auto_pending or self.recording.is_recording(room_id):
+            return
+        now = time.monotonic()
+        if now < self._auto_retry_at.get(room_id, 0.0):
             return
         stream_url = snapshot.get("last_stream_url") or self.service.get_stream_url(room_id)
         if not stream_url:
             return
         self._auto_pending.add(room_id)
         self.recording.start_recording(room_id, stream_url)
+
+    def _schedule_auto_retry(self, room_id: int) -> None:
+        """自动启动失败后的有限退避，避免每个监控周期立即重复拉起 FFmpeg。"""
+        failures = self._auto_failures.get(room_id, 0) + 1
+        self._auto_failures[room_id] = failures
+        delay = AUTO_RECORD_RETRY_DELAYS[
+            min(failures - 1, len(AUTO_RECORD_RETRY_DELAYS) - 1)
+        ]
+        self._auto_retry_at[room_id] = time.monotonic() + delay
+        logger.warning(
+            "自动录制启动/运行失败 room_id=%s 第 %s 次，%.0f 秒后允许重试",
+            room_id,
+            failures,
+            delay,
+        )
 
     def _on_manual_stop_requested(self, room_id: int) -> None:
         """用户主动停止录制：抑制该房间的自动录制，直到下播或再次手动开始。"""
@@ -279,6 +400,11 @@ class Application:
 
     def _on_room_removed(self, room_id: int) -> None:
         self._auto_suppressed.discard(room_id)
+        self._offline_streak.pop(room_id, None)
+        self._auto_failures.pop(room_id, None)
+        self._auto_retry_at.pop(room_id, None)
+        self._supervisor_retry_at.pop(room_id, None)
+        self._supervisor_failures.pop(room_id, None)
         if self.recording.is_recording(room_id):
             self.recording.stop_recording(room_id)
 
@@ -289,15 +415,24 @@ class Application:
 
     def _on_recording_finished(self, room_id: int, snapshot: dict) -> None:
         self._auto_pending.discard(room_id)
+        status = str(snapshot.get("status") or "")
+        if status == "completed" and not snapshot.get("will_retry"):
+            self._auto_failures.pop(room_id, None)
+            self._auto_retry_at.pop(room_id, None)
+        elif status == "failed" and not snapshot.get("will_retry"):
+            self._schedule_auto_retry(room_id)
         recording_id = snapshot.get("recording_id")
         completed = (
-            snapshot.get("status") == "completed"
+            status == "completed"
             and not snapshot.get("will_retry")
             and recording_id is not None
         )
         if completed:
             # 元数据提取与归档互不依赖；探测会回退到归档副本。
             self.media.enqueue(int(recording_id))
+            # 无损转封装只读取已完成的原始文件，保留源文件；失败不影响录制状态。
+            if self._current_settings.postprocess_enabled:
+                self.postprocess.enqueue(int(recording_id), trigger="auto")
             rules = getattr(self, "rules", None)
             if rules is not None:
                 rules.on_recording_finished(
@@ -394,11 +529,28 @@ class Application:
             root_dir=self._current_settings.archive_root_dir,
             folder_template=self._current_settings.archive_folder_template,
             name_template=self._current_settings.archive_name_template,
-            delete_source=self._current_settings.archive_delete_source,
+            delete_source=(
+                self._current_settings.archive_delete_source
+                and not self._current_settings.keep_source
+            ),
         )
+
+    def _archive_delete_allowed(self, recording_id: int) -> bool:
+        """归档删除源文件前的安全闸：默认保留源文件，且绝不在封装处理期间删除。"""
+        if self._current_settings.keep_source:
+            return False
+        try:
+            job = self.postprocess.latest_job(recording_id)
+        except Exception:  # noqa: BLE001 - 查询失败按不安全处理
+            logger.exception("查询后处理状态失败 recording_id=%s", recording_id)
+            return False
+        if job is not None and job.get("status") in ("pending", "processing"):
+            return False
+        return True
 
     def _on_recording_error(self, room_id: int, message: str) -> None:
         self._auto_pending.discard(room_id)
+        self._schedule_auto_retry(room_id)
 
     def _apply_settings(self, settings: AppSettings) -> None:
         """将已保存的设置应用到运行中的服务（不中断进行中的录制）。"""
@@ -407,8 +559,11 @@ class Application:
             self.recording.set_ffmpeg_path(settings.ffmpeg_path)
             self.recording.set_output_dir(settings.recordings_dir)
             self.recording.set_min_free_mb(settings.min_free_mb)
+            self.postprocess.set_ffmpeg_path(settings.ffmpeg_path)
             self.media.reset_tool()
             self.service.set_monitor_interval(settings.monitor_interval_s)
+            self.service.set_default_auto_monitor(settings.auto_monitor_default)
+            self.service.set_default_auto_record(self._auto_record)
             if hasattr(self.parser, "set_quality"):
                 self.parser.set_quality(settings.quality)
             # Cookie 由 cookie_provider 在每次解析时读取，避免缓存覆盖或
@@ -419,13 +574,16 @@ class Application:
         logger.info("运行时设置已应用")
 
     def _set_auto_record(self, enabled: bool) -> None:
-        """持久化自动录制开关；关闭只影响后续自动启动。"""
-        self._auto_record = enabled
-        if enabled:
-            # 重新开启自动录制视为用户要求恢复，清除此前的手动停止抑制。
+        """持久化全局自动录制开关；关闭只影响后续自动启动，不中断手动录制。"""
+        self._auto_record = bool(enabled)
+        self.service.set_default_auto_record(self._auto_record)
+        if self._auto_record:
+            # 重新开启自动录制视为用户要求恢复，清除此前的手动停止抑制与失败退避。
             self._auto_suppressed.clear()
-        self.db.set_setting(AUTO_RECORD_SETTING, "1" if enabled else "0")
-        logger.info("自动录制已%s", "开启" if enabled else "关闭")
+            self._auto_retry_at.clear()
+            self._auto_failures.clear()
+        self.db.set_setting(AUTO_RECORD_SETTING, "1" if self._auto_record else "0")
+        logger.info("自动录制已%s", "开启" if self._auto_record else "关闭")
 
     def run(self) -> int:
         self.main_window.show()
@@ -437,6 +595,9 @@ class Application:
         self._shutdown_done = True
         started = time.monotonic()
         logger.info("应用关闭中...")
+        if self._monitor_timer is not None:
+            self._monitor_timer.stop()
+            self._monitor_timer = None
         # 先停止规则引擎，避免关闭过程中再触发新的监控/录制请求。
         rules = getattr(self, "rules", None)
         if rules is not None and not rules.shutdown():
@@ -448,6 +609,10 @@ class Application:
                 "录制服务未完全退出，remaining_active=%s", report.remaining_active
             )
         logger.info("录制服务阶段完成 耗时=%.2fs", time.monotonic() - started)
+        stage = time.monotonic()
+        if not self.postprocess.shutdown():
+            logger.critical("后处理服务未在超时内退出")
+        logger.info("后处理阶段完成 耗时=%.2fs", time.monotonic() - stage)
         stage = time.monotonic()
         if not self.media.shutdown():
             logger.critical("媒体探测服务未在超时内退出")
@@ -474,4 +639,8 @@ class Application:
         window.dispose()
         window.hide()
         window.deleteLater()
+        self.qt_app.processEvents()
+        # processEvents 默认不处理 DeferredDelete；显式派发一次，确保旧窗口
+        # 及其全部子控件真正销毁（同一进程内重建窗口时不会累积样式重算开销）。
+        QCoreApplication.sendPostedEvents(None, QEvent.Type.DeferredDelete)
         self.qt_app.processEvents()

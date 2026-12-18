@@ -8,7 +8,7 @@ from pathlib import Path
 from typing import Optional
 
 from PySide6.QtCore import Qt, QUrl, Signal
-from PySide6.QtGui import QDesktopServices, QPixmap
+from PySide6.QtGui import QColor, QDesktopServices, QPixmap
 from PySide6.QtWidgets import (
     QAbstractItemView,
     QApplication,
@@ -26,9 +26,10 @@ from PySide6.QtWidgets import (
     QListWidget,
     QListWidgetItem,
     QMenu,
-    QMessageBox,
     QPlainTextEdit,
     QPushButton,
+    QSizePolicy,
+    QStackedWidget,
     QTableWidget,
     QTableWidgetItem,
     QVBoxLayout,
@@ -44,8 +45,20 @@ from ..application.recording_library_service import (
 from ..domain.recording_query import RecordingQuery
 from ..infrastructure.safe_fileops import SafeFileOpsError
 from . import icons
-from .theme import ThemeTokens
-from .widgets import _format_time
+from .components import (
+    PILL_TONE_ROLE,
+    PageHeader,
+    SectionCard,
+    StatusPillDelegate,
+)
+from .theme import LAYOUT, LIGHT, ThemeTokens
+from .widgets import (
+    ThemedDialog,
+    _format_time,
+    ask_confirm,
+    show_info,
+    show_warning,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -69,6 +82,13 @@ _STATUS_LABELS = {
     "interrupted": "中断",
     "deleted": "已删除",
 }
+_STATUS_TONES = {
+    "recording": "accent",
+    "completed": "success",
+    "failed": "danger",
+    "interrupted": "warning",
+    "deleted": "neutral",
+}
 _ARCHIVE_LABELS = {
     "none": "未归档",
     "pending": "待归档",
@@ -77,6 +97,15 @@ _ARCHIVE_LABELS = {
     "archived": "已归档",
     "failed": "归档失败",
     "skipped": "已跳过",
+}
+_ARCHIVE_TONES = {
+    "none": "neutral",
+    "pending": "warning",
+    "copying": "info",
+    "verifying": "info",
+    "archived": "success",
+    "failed": "danger",
+    "skipped": "neutral",
 }
 _METADATA_LABELS = {
     "none": "未提取",
@@ -121,7 +150,7 @@ def _duration_text(started: Optional[str], ended: Optional[str], status: str) ->
     return f"{minutes}:{secs:02d}"
 
 
-class _TagDialog(QDialog):
+class _TagDialog(ThemedDialog):
     """选择与新建录制标签。"""
 
     def __init__(
@@ -133,18 +162,26 @@ class _TagDialog(QDialog):
     ) -> None:
         super().__init__(parent)
         self.setWindowTitle("录制标签")
-        self.setMinimumWidth(320)
+        self.setMinimumWidth(340)
         self._service = service
         self._selected = {int(value) for value in selected_ids}
 
         layout = QVBoxLayout(self)
-        layout.setSpacing(8)
+        layout.setContentsMargins(20, 18, 20, 16)
+        layout.setSpacing(10)
+        title = QLabel("录制标签")
+        title.setObjectName("DialogTitle")
+        layout.addWidget(title)
+        lead = QLabel("勾选已有标签，或输入名称新建标签后保存。")
+        lead.setObjectName("DialogLead")
+        layout.addWidget(lead)
         self.list_widget = QListWidget()
         layout.addWidget(self.list_widget, 1)
         for tag in tags:
             self._add_item(tag)
 
         row = QHBoxLayout()
+        row.setSpacing(8)
         self.new_edit = QLineEdit()
         self.new_edit.setPlaceholderText("新标签名称")
         self.btn_add = QPushButton("添加标签")
@@ -155,8 +192,11 @@ class _TagDialog(QDialog):
         buttons = QDialogButtonBox(
             QDialogButtonBox.StandardButton.Ok | QDialogButtonBox.StandardButton.Cancel
         )
-        buttons.button(QDialogButtonBox.StandardButton.Ok).setText("确定")
-        buttons.button(QDialogButtonBox.StandardButton.Cancel).setText("取消")
+        ok_button = buttons.button(QDialogButtonBox.StandardButton.Ok)
+        cancel_button = buttons.button(QDialogButtonBox.StandardButton.Cancel)
+        ok_button.setText("确定")
+        ok_button.setProperty("variant", "primary")
+        cancel_button.setText("取消")
         buttons.accepted.connect(self.accept)
         buttons.rejected.connect(self.reject)
         self.btn_add.clicked.connect(self._create_tag)
@@ -182,7 +222,7 @@ class _TagDialog(QDialog):
         try:
             tag_id = self._service.create_tag(name)
         except ValueError as exc:
-            QMessageBox.warning(self, "无法添加标签", str(exc))
+            show_warning(self, "无法添加标签", str(exc))
             return
         self._selected.add(tag_id)
         self._add_item({"id": tag_id, "name": name})
@@ -197,41 +237,60 @@ class _TagDialog(QDialog):
         return ids
 
 
-class _AnchorProfileDialog(QDialog):
+class _AnchorProfileDialog(ThemedDialog):
     """编辑主播档案（简介、备注、头像路径）。"""
 
     def __init__(self, profile: Optional[dict], parent: Optional[QWidget] = None) -> None:
         super().__init__(parent)
         self.setWindowTitle("主播档案")
-        self.setMinimumWidth(380)
+        self.setMinimumWidth(420)
         profile = profile or {}
         layout = QVBoxLayout(self)
+        layout.setContentsMargins(20, 18, 20, 16)
+        layout.setSpacing(10)
+        title = QLabel("主播档案")
+        title.setObjectName("DialogTitle")
+        layout.addWidget(title)
+        lead = QLabel("这些信息仅保存在本机数据库中，用于录制库内查看。")
+        lead.setObjectName("DialogLead")
+        layout.addWidget(lead)
         form = QFormLayout()
-        form.setSpacing(8)
+        form.setSpacing(10)
+        form.setHorizontalSpacing(14)
 
         self.bio_edit = QLineEdit(str(profile.get("bio") or ""))
         self.bio_edit.setPlaceholderText("一句话简介")
-        form.addRow("简介", self.bio_edit)
+        bio_label = QLabel("简介")
+        bio_label.setObjectName("FieldLabel")
+        form.addRow(bio_label, self.bio_edit)
 
         avatar_row = QHBoxLayout()
+        avatar_row.setSpacing(8)
         self.avatar_edit = QLineEdit(str(profile.get("avatar_path") or ""))
         self.avatar_edit.setPlaceholderText("可选，本地图片路径")
         self.btn_browse = QPushButton("浏览…")
         avatar_row.addWidget(self.avatar_edit, 1)
         avatar_row.addWidget(self.btn_browse)
-        form.addRow("头像", avatar_row)
+        avatar_label = QLabel("头像")
+        avatar_label.setObjectName("FieldLabel")
+        form.addRow(avatar_label, avatar_row)
 
         self.note_edit = QPlainTextEdit(str(profile.get("note") or ""))
         self.note_edit.setPlaceholderText("备注、风格偏好、联系方式等")
         self.note_edit.setFixedHeight(96)
-        form.addRow("备注", self.note_edit)
+        note_label = QLabel("备注")
+        note_label.setObjectName("FieldLabel")
+        form.addRow(note_label, self.note_edit)
         layout.addLayout(form)
 
         buttons = QDialogButtonBox(
             QDialogButtonBox.StandardButton.Ok | QDialogButtonBox.StandardButton.Cancel
         )
-        buttons.button(QDialogButtonBox.StandardButton.Ok).setText("保存")
-        buttons.button(QDialogButtonBox.StandardButton.Cancel).setText("取消")
+        ok_button = buttons.button(QDialogButtonBox.StandardButton.Ok)
+        cancel_button = buttons.button(QDialogButtonBox.StandardButton.Cancel)
+        ok_button.setText("保存")
+        ok_button.setProperty("variant", "primary")
+        cancel_button.setText("取消")
         buttons.accepted.connect(self.accept)
         buttons.rejected.connect(self.reject)
         self.btn_browse.clicked.connect(self._browse)
@@ -275,68 +334,66 @@ class LibraryPage(QWidget):
         self._tokens: Optional[ThemeTokens] = None
 
         layout = QVBoxLayout(self)
-        layout.setContentsMargins(26, 22, 26, 18)
-        layout.setSpacing(16)
+        layout.setContentsMargins(20, 14, 20, 14)
+        layout.setSpacing(10)
 
-        header = QHBoxLayout()
-        header.setSpacing(8)
-        heading = QVBoxLayout()
-        heading.setSpacing(2)
-        eyebrow = QLabel("RECORDING LIBRARY")
-        eyebrow.setObjectName("PageEyebrow")
-        title = QLabel("录制库")
-        title.setObjectName("PageTitle")
-        subtitle = QLabel("检索、筛选、容量统计与一致性检查；删除操作始终需要确认。")
-        subtitle.setObjectName("PageSubtitle")
-        subtitle.setWordWrap(True)
-        heading.addWidget(eyebrow)
-        heading.addWidget(title)
-        heading.addWidget(subtitle)
-        header.addLayout(heading, 1)
         self.btn_refresh = QPushButton("刷新")
+        self.btn_refresh.setCursor(Qt.CursorShape.PointingHandCursor)
         self.btn_scan = QPushButton("一致性检查")
+        self.btn_scan.setCursor(Qt.CursorShape.PointingHandCursor)
         self.btn_open_dir = QPushButton("打开所在目录")
+        self.btn_open_dir.setProperty("variant", "ghost")
+        self.btn_open_dir.setCursor(Qt.CursorShape.PointingHandCursor)
         self.btn_open_file = QPushButton("打开文件")
         self.btn_favorite = QPushButton("收藏所选")
-        self.btn_tags = QPushButton("标签…")
+        self.btn_tags = QPushButton("编辑标签…")
         self.btn_profile = QPushButton("主播档案…")
         self.btn_delete = QPushButton("删除所选…")
         self.btn_delete.setProperty("variant", "danger")
-        for button in (self.btn_refresh, self.btn_scan, self.btn_open_dir):
-            header.addWidget(button)
-        # 低频操作收进“更多”菜单，避免 1024 宽度下工具栏溢出。
         self.btn_more = QPushButton("更多")
+        self.btn_more.setProperty("variant", "ghost")
+        self.btn_more.setCursor(Qt.CursorShape.PointingHandCursor)
         more_menu = QMenu(self.btn_more)
         for button, icon_name in (
-            (self.btn_open_file, "external"),
-            (self.btn_favorite, "check"),
+            (self.btn_open_file, "folder"),
+            (self.btn_favorite, "star"),
             (self.btn_tags, "edit"),
-            (self.btn_profile, "file"),
+            (self.btn_profile, "rooms"),
             (self.btn_delete, "delete"),
         ):
             action = more_menu.addAction(button.text())
-            action.setIcon(icons.icon(icon_name, "#A8B6CA", 15))
+            action.setIcon(icons.icon(icon_name, LIGHT.text_secondary, 15))
             action.triggered.connect(button.click)
             button.setParent(self)
             button.hide()
         self.btn_more.setMenu(more_menu)
-        header.addWidget(self.btn_more)
-        layout.addLayout(header)
+        layout.addWidget(
+            PageHeader(
+                "录制库",
+                "检索、筛选、容量统计与一致性检查；删除操作始终需要确认。",
+                [self.btn_refresh, self.btn_scan, self.btn_open_dir, self.btn_more],
+                eyebrow="Recording Library",
+            )
+        )
 
-        filters = QFrame()
-        filters.setObjectName("Card")
-        form = QFormLayout(filters)
-        form.setContentsMargins(16, 12, 16, 12)
-        form.setSpacing(8)
-
+        filter_card = SectionCard(margins=(12, 8, 12, 8), spacing=6)
         self.keyword_edit = QLineEdit()
-        self.keyword_edit.setPlaceholderText("主播名称、房间号或文件名")
+        self.keyword_edit.setObjectName("SearchInput")
+        self.keyword_edit.setPlaceholderText("搜索主播名称、房间号或文件名…")
+        self.keyword_edit.setClearButtonEnabled(True)
+        self.keyword_edit.addAction(
+            icons.icon("search", LIGHT.text_muted, 15),
+            QLineEdit.ActionPosition.LeadingPosition,
+        )
+        self.keyword_edit.setMinimumWidth(140)
         self.date_from_edit = QLineEdit()
         self.date_from_edit.setPlaceholderText("YYYY-MM-DD")
-        self.date_from_edit.setMaximumWidth(140)
+        self.date_from_edit.setToolTip("开始日期，格式 YYYY-MM-DD")
+        self.date_from_edit.setMaximumWidth(132)
         self.date_to_edit = QLineEdit()
         self.date_to_edit.setPlaceholderText("YYYY-MM-DD")
-        self.date_to_edit.setMaximumWidth(140)
+        self.date_to_edit.setToolTip("结束日期，格式 YYYY-MM-DD")
+        self.date_to_edit.setMaximumWidth(132)
         self.status_combo = QComboBox()
         for label, value in (
             ("全部状态", ""),
@@ -370,19 +427,28 @@ class LibraryPage(QWidget):
             self.sort_combo.addItem(label, value)
         self.btn_search = QPushButton("检索")
         self.btn_search.setProperty("variant", "primary")
+        self.btn_search.setCursor(Qt.CursorShape.PointingHandCursor)
 
         keyword_row = QHBoxLayout()
         keyword_row.setSpacing(8)
         keyword_row.addWidget(self.keyword_edit, 1)
         keyword_row.addWidget(self.btn_search)
+        filter_card.add_layout(keyword_row)
+
         date_row = QHBoxLayout()
         date_row.setSpacing(8)
+        date_caption = QLabel("录制日期")
+        date_caption.setObjectName("Muted")
+        date_row.addWidget(date_caption)
         date_row.addWidget(self.date_from_edit)
-        date_row.addWidget(QLabel("至"))
+        date_to_sep = QLabel("至")
+        date_to_sep.setObjectName("Muted")
+        date_row.addWidget(date_to_sep)
         date_row.addWidget(self.date_to_edit)
         date_row.addStretch(1)
-        # 筛选控件按可用宽度自动换行：高 DPI 小屏（约 960 逻辑宽）时
-        # 5 个下拉框单行会超出可视区，改为两行排列，避免出现横向滚动或裁切。
+        filter_card.add_layout(date_row)
+
+        # 筛选控件按可用宽度自动换行：高 DPI 小屏时两行排列，避免横向滚动或裁切。
         self._filter_widget = QWidget()
         self._filter_grid = QGridLayout(self._filter_widget)
         self._filter_grid.setContentsMargins(0, 0, 0, 0)
@@ -395,75 +461,141 @@ class LibraryPage(QWidget):
             self.sort_combo,
         ]
         self._filter_columns = 0
+        for combo in self._filter_combos:
+            combo.setSizePolicy(
+                QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed
+            )
         self._set_filter_columns(self._preferred_filter_columns())
-
-        form.addRow("关键字", keyword_row)
-        form.addRow("录制日期", date_row)
-        form.addRow("筛选", self._filter_widget)
-        layout.addWidget(filters)
+        filter_card.add_widget(self._filter_widget)
+        layout.addWidget(filter_card)
 
         self.summary_label = QLabel("")
         self.summary_label.setObjectName("Muted")
         self.summary_label.setWordWrap(True)
         layout.addWidget(self.summary_label)
 
+        body = QHBoxLayout()
+        body.setSpacing(12)
+
+        self.table_card = SectionCard(flush=True)
         self.table = QTableWidget(0, len(COLUMNS))
         self.table.setHorizontalHeaderLabels(COLUMNS)
         self.table.verticalHeader().setVisible(False)
-        self.table.verticalHeader().setDefaultSectionSize(44)
+        self.table.verticalHeader().setDefaultSectionSize(LAYOUT.ROW_HEIGHT)
         self.table.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectRows)
         self.table.setSelectionMode(QAbstractItemView.SelectionMode.ExtendedSelection)
         self.table.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
         self.table.setAlternatingRowColors(False)
-        self.table.horizontalHeader().setFixedHeight(38)
-        header_view = self.table.horizontalHeader()
-        header_view.setSectionResizeMode(QHeaderView.ResizeMode.ResizeToContents)
-        # 主播名称吸收剩余宽度并省略显示；房间号、归档与完整路径在右侧详情中查看，
-        # 避免 1024 宽度下出现横向滚动。
-        header_view.setSectionResizeMode(1, QHeaderView.ResizeMode.Stretch)
-        header_view.setStretchLastSection(False)
-        for column in (0, 2, 7, 9):
-            self.table.setColumnHidden(column, True)
+        self.table.setShowGrid(False)
+        self.table.setMouseTracking(True)
+        self.table.setWordWrap(False)
         self.table.setTextElideMode(Qt.TextElideMode.ElideRight)
         self.table.setHorizontalScrollMode(
             QAbstractItemView.ScrollMode.ScrollPerPixel
         )
+        self.table.setHorizontalScrollBarPolicy(
+            Qt.ScrollBarPolicy.ScrollBarAlwaysOff
+        )
+        header_view = self.table.horizontalHeader()
+        header_view.setFixedHeight(LAYOUT.HEADER_HEIGHT)
+        header_view.setHighlightSections(False)
+        header_view.setStretchLastSection(False)
+        header_view.setMinimumSectionSize(36)
+        header_view.setSectionResizeMode(0, QHeaderView.ResizeMode.Fixed)
+        header_view.setSectionResizeMode(1, QHeaderView.ResizeMode.Stretch)
+        header_view.setSectionResizeMode(2, QHeaderView.ResizeMode.Fixed)
+        header_view.setSectionResizeMode(3, QHeaderView.ResizeMode.Fixed)
+        header_view.setSectionResizeMode(4, QHeaderView.ResizeMode.Fixed)
+        header_view.setSectionResizeMode(5, QHeaderView.ResizeMode.Fixed)
+        header_view.setSectionResizeMode(6, QHeaderView.ResizeMode.Fixed)
+        header_view.setSectionResizeMode(7, QHeaderView.ResizeMode.Fixed)
+        header_view.setSectionResizeMode(8, QHeaderView.ResizeMode.Fixed)
+        header_view.setSectionResizeMode(9, QHeaderView.ResizeMode.Fixed)
+        for column, width in (
+            (3, 148),
+            (4, 66),
+            (5, 80),
+            (6, 86),
+            (7, 86),
+            (8, 38),
+        ):
+            self.table.setColumnWidth(column, width)
+        for column in (0, 2, 9):
+            self.table.setColumnHidden(column, True)
+        self._status_delegate = StatusPillDelegate(parent=self.table)
+        self._archive_delegate = StatusPillDelegate(parent=self.table)
+        self.table.setItemDelegateForColumn(6, self._status_delegate)
+        self.table.setItemDelegateForColumn(7, self._archive_delegate)
 
-        body = QHBoxLayout()
-        body.setSpacing(12)
-        body.addWidget(self.table, 1)
+        self.empty_state = _LibraryEmpty(
+            "还没有匹配的录制",
+            "调整关键字、日期或筛选条件后重试；录制完成后记录会自动出现在这里。",
+        )
+        self.stack = QStackedWidget()
+        self.stack.addWidget(self.table)
+        self.stack.addWidget(self.empty_state)
+        self.table_card.add_widget(self.stack)
+        body.addWidget(self.table_card, 1)
 
         detail = QFrame()
-        detail.setObjectName("Card")
-        detail.setMinimumWidth(220)
-        detail.setMaximumWidth(260)
+        detail.setObjectName("SectionCard")
+        detail.setMinimumWidth(190)
+        detail.setMaximumWidth(240)
+        self._detail_card = detail
         detail_layout = QVBoxLayout(detail)
-        detail_layout.setContentsMargins(14, 12, 14, 12)
-        detail_layout.setSpacing(8)
+        detail_layout.setContentsMargins(12, 10, 12, 10)
+        detail_layout.setSpacing(6)
+        detail_title = QLabel("录制详情")
+        detail_title.setObjectName("CardTitle")
+        detail_layout.addWidget(detail_title)
         self.preview_label = QLabel("暂无封面")
         self.preview_label.setObjectName("Preview")
         self.preview_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        self.preview_label.setFixedSize(200, 113)
+        self.preview_label.setMinimumHeight(82)
+        self.preview_label.setMaximumHeight(112)
+        self.preview_label.setSizePolicy(
+            QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed
+        )
         self.preview_label.setWordWrap(True)
-        detail_layout.addWidget(self.preview_label, 0, Qt.AlignmentFlag.AlignHCenter)
+        detail_layout.addWidget(self.preview_label)
         self.detail_label = QLabel("选择一条录制查看详情")
+        self.detail_label.setObjectName("Secondary")
         self.detail_label.setWordWrap(True)
+        self.detail_label.setSizePolicy(
+            QSizePolicy.Policy.Preferred, QSizePolicy.Policy.Expanding
+        )
+        self.detail_label.setMinimumHeight(0)
         self.detail_label.setTextInteractionFlags(
             Qt.TextInteractionFlag.TextSelectableByMouse
         )
-        detail_layout.addWidget(self.detail_label)
-        note_caption = QLabel("备注")
-        note_caption.setObjectName("Muted")
-        detail_layout.addWidget(note_caption)
+        self.detail_label.setAlignment(
+            Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignTop
+        )
+        detail_layout.addWidget(self.detail_label, 1)
+        note_row = QHBoxLayout()
+        note_row.setSpacing(6)
         self.note_edit = QLineEdit()
-        self.note_edit.setPlaceholderText("为这条录制添加备注")
-        detail_layout.addWidget(self.note_edit)
-        self.btn_save_note = QPushButton("保存备注")
-        detail_layout.addWidget(self.btn_save_note)
-        detail_layout.addStretch(1)
+        self.note_edit.setPlaceholderText("添加备注…")
+        self.note_edit.setToolTip("为当前选中的录制添加备注")
+        note_row.addWidget(self.note_edit, 1)
+        self.btn_save_note = QPushButton("保存")
+        self.btn_save_note.setToolTip("保存备注")
+        self.btn_save_note.setFixedWidth(58)
+        self.btn_save_note.setCursor(Qt.CursorShape.PointingHandCursor)
+        note_row.addWidget(self.btn_save_note)
+        detail_layout.addLayout(note_row)
+        detail_actions = QHBoxLayout()
+        detail_actions.setSpacing(6)
+        self.btn_detail_open_file = QPushButton("打开文件")
+        self.btn_detail_open_dir = QPushButton("所在目录")
+        for button in (self.btn_detail_open_file, self.btn_detail_open_dir):
+            button.setCursor(Qt.CursorShape.PointingHandCursor)
+            detail_actions.addWidget(button)
+        detail_layout.addLayout(detail_actions)
         self.btn_probe = QPushButton("提取媒体信息")
         self.btn_probe.setToolTip("在后台重新读取时长、分辨率与编码，并生成缩略图")
         self.btn_probe.setEnabled(media_service is not None)
+        self.btn_probe.setCursor(Qt.CursorShape.PointingHandCursor)
         detail_layout.addWidget(self.btn_probe)
         body.addWidget(detail)
         layout.addLayout(body, 1)
@@ -480,6 +612,8 @@ class LibraryPage(QWidget):
         self.btn_delete.clicked.connect(self._delete_selected)
         self.btn_open_dir.clicked.connect(self._open_selected_folder)
         self.btn_open_file.clicked.connect(self._open_selected_file)
+        self.btn_detail_open_file.clicked.connect(self._open_selected_file)
+        self.btn_detail_open_dir.clicked.connect(self._open_selected_folder)
         self.btn_probe.clicked.connect(self._probe_selected)
         self.btn_favorite.clicked.connect(self._toggle_favorite)
         self.btn_tags.clicked.connect(self._edit_tags)
@@ -487,33 +621,35 @@ class LibraryPage(QWidget):
         self.btn_save_note.clicked.connect(self._save_note)
         self.table.itemSelectionChanged.connect(self._update_detail)
         self.scan_finished.connect(self._on_scan_finished)
+        self.empty_state.action_requested.connect(self._on_empty_action)
         if self._media_service is not None:
             self._media_service.media_updated.connect(self._on_media_updated)
+        self._apply_responsive_layout(self.width() or 1120)
 
     # ---------- 布局 ----------
     @staticmethod
     def _preferred_filter_columns() -> int:
-        """按主屏可用宽度预估页面宽度，决定首次布局的筛选列数。
-
-        页面实际宽度在显示后才确定；若首次按窄屏排列，QStackedWidget
-        会以较高页面高度计算最小尺寸，导致常规桌面也短暂出现滚动条。
-        """
         target = 0
         screen = QApplication.primaryScreen()
         if screen is not None:
-            target = screen.availableGeometry().width() - 250
-        return 5 if target >= 800 else 3
+            target = screen.availableGeometry().width() - 260
+        return 5 if target >= 780 else 3
 
     def _apply_filter_layout(self) -> None:
-        """按主窗口宽度决定筛选控件单行（5 列）或两行（3 列）排列。
-
-        使用主窗口而不是本页宽度：QStackedWidget 在切换页面时可能短暂
-        改变隐藏页尺寸，按页面宽度判断会造成筛选行反复重排和滚动条闪烁。
-        """
         host = self.window()
         width = host.width() if host is not None and host is not self else self.width()
-        columns = 5 if width >= 1024 else 3
+        columns = 5 if width >= 1000 else 3
         self._set_filter_columns(columns)
+        self._apply_responsive_layout(width)
+
+    def _apply_responsive_layout(self, width: int) -> None:
+        compact = width < 1080
+        self._detail_card.setMaximumWidth(196 if compact else 240)
+        self._detail_card.setMinimumWidth(180 if compact else 208)
+        self.table.setColumnHidden(7, compact)
+        self.table.setColumnHidden(0, True)
+        self.table.setColumnHidden(2, True)
+        self.table.setColumnHidden(9, True)
 
     def _set_filter_columns(self, columns: int) -> None:
         if columns == self._filter_columns:
@@ -530,6 +666,58 @@ class LibraryPage(QWidget):
     def resizeEvent(self, event) -> None:  # noqa: N802 - Qt 命名
         super().resizeEvent(event)
         self._apply_filter_layout()
+
+    def _update_empty_state(self) -> None:
+        has_rows = bool(self._rows)
+        self.stack.setCurrentWidget(self.table if has_rows else self.empty_state)
+        if has_rows:
+            return
+        filtered = bool(
+            self.keyword_edit.text().strip()
+            or self.date_from_edit.text().strip()
+            or self.date_to_edit.text().strip()
+            or self.status_combo.currentData()
+            or self.archive_combo.currentData()
+            or self.favorite_combo.currentData()
+            or int(self.tag_combo.currentData() or 0)
+        )
+        if filtered:
+            self.empty_state.set_text(
+                "没有符合筛选条件的录制",
+                "调整关键字、日期或筛选条件后重试。",
+                "清空筛选",
+            )
+        else:
+            self.empty_state.set_text(
+                "还没有录制记录",
+                "录制完成后，文件与元数据会自动出现在这里。",
+                "刷新列表",
+            )
+
+    def _on_empty_action(self) -> None:
+        if self._rows:
+            self.reload()
+            return
+        filtered = bool(
+            self.keyword_edit.text().strip()
+            or self.date_from_edit.text().strip()
+            or self.date_to_edit.text().strip()
+            or self.status_combo.currentData()
+            or self.archive_combo.currentData()
+            or self.favorite_combo.currentData()
+            or int(self.tag_combo.currentData() or 0)
+        )
+        if filtered:
+            self.keyword_edit.clear()
+            self.date_from_edit.clear()
+            self.date_to_edit.clear()
+            self.status_combo.setCurrentIndex(0)
+            self.archive_combo.setCurrentIndex(0)
+            self.favorite_combo.setCurrentIndex(0)
+            self.tag_combo.setCurrentIndex(0)
+            self.reload()
+        else:
+            self.reload()
 
     # ---------- 查询 ----------
     def current_query(self) -> RecordingQuery:
@@ -582,6 +770,7 @@ class LibraryPage(QWidget):
             self.status_label.setText(f"查询失败：{exc}")
             return
         self._populate(self._rows)
+        self._update_empty_state()
         used_text = human_size(stats.get("total_bytes"))
         summary = (
             f"匹配 {total} 条，当前显示 {len(self._rows)} 条；"
@@ -608,35 +797,54 @@ class LibraryPage(QWidget):
         except Exception:  # noqa: BLE001 - 标签展示失败不影响录制列表
             logger.warning("读取录制标签失败", exc_info=True)
             tag_map = {}
-        self.table.setRowCount(len(rows))
-        for row_index, row in enumerate(rows):
-            values = (
-                str(row.get("id", "")),
-                str(row.get("display_name_snapshot") or "--"),
-                str(row.get("web_rid_snapshot") or "--"),
-                _format_time(row.get("started_at")),
-                _duration_text(
-                    row.get("started_at"), row.get("ended_at"), row.get("status") or ""
-                ),
-                human_size(row.get("file_size")),
-                _STATUS_LABELS.get(row.get("status") or "", row.get("status") or "--"),
-                _ARCHIVE_LABELS.get(
-                    row.get("archive_status") or "", row.get("archive_status") or "--"
-                ),
-                "★" if row.get("favorite") else "",
-                str(row.get("archive_path") or row.get("file_path") or "--"),
-            )
-            for column, text in enumerate(values):
-                item = QTableWidgetItem(text)
-                if column == 0:
-                    item.setData(Qt.ItemDataRole.UserRole, row.get("id"))
-                if column == 8 and text:
-                    item.setTextAlignment(Qt.AlignmentFlag.AlignCenter)
-                    item.setToolTip("已收藏")
-                self.table.setItem(row_index, column, item)
-            names = tag_map.get(int(row["id"])) if row.get("id") is not None else None
-            if names:
-                self.table.item(row_index, 1).setToolTip("标签：" + "、".join(names))
+        tokens = self._tokens or LIGHT
+        self.table.setUpdatesEnabled(False)
+        try:
+            self.table.setRowCount(len(rows))
+            for row_index, row in enumerate(rows):
+                values = (
+                    str(row.get("id", "")),
+                    str(row.get("display_name_snapshot") or "--"),
+                    str(row.get("web_rid_snapshot") or "--"),
+                    _format_time(row.get("started_at")),
+                    _duration_text(
+                        row.get("started_at"), row.get("ended_at"), row.get("status") or ""
+                    ),
+                    human_size(row.get("file_size")),
+                    _STATUS_LABELS.get(row.get("status") or "", row.get("status") or "--"),
+                    _ARCHIVE_LABELS.get(
+                        row.get("archive_status") or "", row.get("archive_status") or "--"
+                    ),
+                    "★" if row.get("favorite") else "",
+                    str(row.get("archive_path") or row.get("file_path") or "--"),
+                )
+                for column, text in enumerate(values):
+                    item = QTableWidgetItem(text)
+                    item.setToolTip(text)
+                    if column == 0:
+                        item.setData(Qt.ItemDataRole.UserRole, row.get("id"))
+                    elif column == 6:
+                        item.setData(
+                            PILL_TONE_ROLE,
+                            _STATUS_TONES.get(row.get("status") or "", "neutral"),
+                        )
+                    elif column == 7:
+                        item.setData(
+                            PILL_TONE_ROLE,
+                            _ARCHIVE_TONES.get(
+                                row.get("archive_status") or "", "neutral"
+                            ),
+                        )
+                    elif column == 8 and text:
+                        item.setTextAlignment(Qt.AlignmentFlag.AlignCenter)
+                        item.setForeground(QColor(tokens.accent_fg))
+                        item.setToolTip("已收藏")
+                    self.table.setItem(row_index, column, item)
+                names = tag_map.get(int(row["id"])) if row.get("id") is not None else None
+                if names:
+                    self.table.item(row_index, 1).setToolTip("标签：" + "、".join(names))
+        finally:
+            self.table.setUpdatesEnabled(True)
 
     def selected_recording_ids(self) -> list[int]:
         ids: list[int] = []
@@ -664,9 +872,11 @@ class LibraryPage(QWidget):
         self.btn_profile.setEnabled(has_selection)
         self.note_edit.setEnabled(has_selection)
         self.btn_save_note.setEnabled(has_selection)
+        self.btn_detail_open_file.setEnabled(has_selection)
+        self.btn_detail_open_dir.setEnabled(has_selection)
         if row is None:
+            self.preview_label.clear()
             self.preview_label.setText("暂无封面")
-            self.preview_label.setPixmap(QPixmap())
             self.detail_label.setText("选择一条录制查看详情")
             self.note_edit.clear()
             return
@@ -729,16 +939,16 @@ class LibraryPage(QWidget):
         self.detail_label.setText("\n".join(lines))
 
         self.note_edit.setText(str(row.get("note") or ""))
+        self.preview_label.clear()
         self.preview_label.setText("暂无封面")
-        self.preview_label.setPixmap(QPixmap())
         thumbnail = row.get("thumbnail_path")
         if thumbnail:
             pixmap = QPixmap(str(thumbnail))
             if not pixmap.isNull():
                 self.preview_label.setPixmap(
                     pixmap.scaled(
-                        240,
-                        135,
+                        220,
+                        124,
                         Qt.AspectRatioMode.KeepAspectRatio,
                         Qt.TransformationMode.SmoothTransformation,
                     )
@@ -950,7 +1160,7 @@ class LibraryPage(QWidget):
         ]
         if len(report.issues) > 20:
             lines.append(f"……其余 {len(report.issues) - 20} 条未显示")
-        QMessageBox.warning(
+        show_warning(
             self,
             "一致性检查",
             f"已检查 {report.checked_records} 条记录，发现 {len(report.issues)} 个问题：\n\n"
@@ -971,28 +1181,28 @@ class LibraryPage(QWidget):
             1 for row in selected_rows if row.get("archive_status") == "archived"
         )
         warning = (
-            f"将把 {len(ids)} 个录制文件（约 {human_size(total_bytes)}）移入回收站。\n"
+            f"将把 {len(ids)} 个录制文件（约 {human_size(total_bytes)}）移入回收站。"
             "录制中的任务不会被删除。"
         )
         if archived:
             warning += f"\n其中 {archived} 条已有归档副本，本次只清理录制目录中的源文件。"
-        answer = QMessageBox.question(
+        if not ask_confirm(
             self,
             "确认清理录制文件",
             warning,
-            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
-            QMessageBox.StandardButton.No,
-        )
-        if answer != QMessageBox.StandardButton.Yes:
+            ok_text="移入回收站",
+            cancel_text="取消",
+            danger=True,
+        ):
             return
         try:
             report = self._service.delete_recordings(ids)
         except SafeFileOpsError as exc:
-            QMessageBox.critical(self, "删除失败", str(exc))
+            show_warning(self, "删除失败", str(exc))
             return
         except Exception as exc:  # noqa: BLE001
             logger.exception("删除录制文件失败")
-            QMessageBox.critical(self, "删除失败", str(exc))
+            show_warning(self, "删除失败", str(exc))
             return
         self._show_delete_result(report)
         self.reload()
@@ -1013,3 +1223,93 @@ class LibraryPage(QWidget):
 
     def set_theme_tokens(self, tokens: ThemeTokens) -> None:
         self._tokens = tokens
+        self._status_delegate.set_theme_tokens(tokens)
+        self._archive_delegate.set_theme_tokens(tokens)
+        self.empty_state.set_theme_tokens(tokens)
+        self.btn_refresh.setIcon(icons.icon("refresh", tokens.text_secondary, 16))
+        self.btn_scan.setIcon(icons.icon("shield-check", tokens.text_secondary, 16))
+        self.btn_open_dir.setIcon(icons.icon("folder", tokens.text_secondary, 16))
+        self.btn_search.setIcon(icons.icon("search", "#FFFFFF", 16))
+        self.btn_save_note.setIcon(icons.icon("check", tokens.text_secondary, 16))
+        self.btn_probe.setIcon(icons.icon("activity", tokens.text_secondary, 16))
+        self.btn_detail_open_file.setIcon(
+            icons.icon("external", tokens.text_secondary, 15)
+        )
+        self.btn_detail_open_dir.setIcon(
+            icons.icon("folder", tokens.text_secondary, 15)
+        )
+        self.keyword_edit.actions()[0].setIcon(
+            icons.icon("search", tokens.text_muted, 15)
+        )
+        menu = self.btn_more.menu()
+        if menu is not None:
+            for action, icon_name in zip(
+                menu.actions(),
+                ("folder", "star", "edit", "rooms", "delete"),
+            ):
+                action.setIcon(
+                    icons.icon(
+                        icon_name,
+                        tokens.danger if icon_name == "delete" else tokens.text_secondary,
+                        15,
+                    )
+                )
+        # 刷新收藏星标颜色
+        for row in range(self.table.rowCount()):
+            item = self.table.item(row, 8)
+            if item is not None and item.text():
+                item.setForeground(QColor(tokens.accent_fg))
+
+
+class _LibraryEmpty(QWidget):
+    """录制库空状态（紧凑版，带引导按钮）。"""
+
+    action_requested = Signal()
+
+    def __init__(self, title: str, text: str, parent=None) -> None:
+        super().__init__(parent)
+        self._tokens: ThemeTokens = LIGHT
+        layout = QVBoxLayout(self)
+        layout.setContentsMargins(24, 36, 24, 36)
+        layout.setSpacing(8)
+        layout.addStretch(1)
+        self.icon_box = QFrame()
+        self.icon_box.setObjectName("EmptyIcon")
+        self.icon_box.setFixedSize(58, 58)
+        icon_layout = QHBoxLayout(self.icon_box)
+        icon_layout.setContentsMargins(0, 0, 0, 0)
+        self.icon_label = QLabel()
+        self.icon_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        icon_layout.addWidget(self.icon_label)
+        layout.addWidget(self.icon_box, 0, Qt.AlignmentFlag.AlignHCenter)
+        self.title_label = QLabel(title)
+        self.title_label.setObjectName("EmptyTitle")
+        self.title_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        layout.addWidget(self.title_label)
+        self.text_label = QLabel(text)
+        self.text_label.setObjectName("EmptyText")
+        self.text_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self.text_label.setWordWrap(True)
+        layout.addWidget(self.text_label)
+        self.action_button = QPushButton("刷新列表")
+        self.action_button.setProperty("variant", "secondary")
+        self.action_button.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.action_button.clicked.connect(self.action_requested.emit)
+        row = QHBoxLayout()
+        row.addStretch(1)
+        row.addWidget(self.action_button)
+        row.addStretch(1)
+        layout.addSpacing(4)
+        layout.addLayout(row)
+        layout.addStretch(1)
+        self.set_theme_tokens(LIGHT)
+
+    def set_text(self, title: str, text: str, action_text: str) -> None:
+        self.title_label.setText(title)
+        self.text_label.setText(text)
+        self.action_button.setText(action_text)
+
+    def set_theme_tokens(self, tokens: ThemeTokens) -> None:
+        self._tokens = tokens
+        self.icon_label.setPixmap(icons.pixmap("library", tokens.accent_fg, 26))
+        self.action_button.setIcon(icons.icon("refresh", tokens.text_secondary, 15))

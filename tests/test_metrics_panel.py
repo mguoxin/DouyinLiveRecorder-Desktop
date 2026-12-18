@@ -97,8 +97,8 @@ def test_rooms_page_shows_panel_only_for_selection(qt_app):
         assert page.metrics_panel.isVisible()
         assert page.metrics_panel.status_label.text() == "录制中"
         assert page._metrics_timer.isActive()
-        # 固定 7 列契约不被指标面板破坏。
-        assert page.room_list.columnCount() == 7
+        # 9 列契约（含主播级自动监控/自动录制状态）不被指标面板破坏。
+        assert page.room_list.columnCount() == 9
 
         page.room_list.clearSelection()
         QApplication.processEvents()

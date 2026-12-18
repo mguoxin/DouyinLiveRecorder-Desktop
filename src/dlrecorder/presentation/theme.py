@@ -1,8 +1,8 @@
 """外观主题：设计令牌、QSS/QPalette 应用与系统主题跟随。
 
-设计语言参考同门产品 BiliRecorder（侧边栏 / 顶栏 / 卡片 / 胶囊状态 /
-表格 / 弹窗 / 主题切换），但品牌配色使用 DouyinLiveRecorder 独立的
-「方案 A」深色科技风：深蓝黑底 + 紫蓝强调色。
+UI 2.0 在既有「方案 A」深蓝黑 + 紫蓝强调色基础上，补全语义 Token、
+统一字号/间距/圆角规范并重写整套 QSS。所有页面、弹窗、菜单、表格、
+图表与自绘控件都只引用语义 Token，不在控件内写死主题色。
 
 只影响 GUI 呈现，不触碰录制、解析、监控与数据库业务逻辑。
 主题偏好保存在既有 settings 表的 ``appearance.theme`` 键中。
@@ -43,7 +43,7 @@ MODE_LABELS = {
     MODE_LIGHT: "浅色",
     MODE_DARK: "深色",
 }
-# 产品默认深色（方案 A），仅在用户从未选择过主题时生效。
+# 产品默认深色（方案 B：蓝调 Fluent），仅在用户从未选择过主题时生效。
 DEFAULT_MODE = MODE_DARK
 
 UI_FONT_FAMILY = "Microsoft YaHei UI"
@@ -52,14 +52,108 @@ MONO_FONT_FAMILY = "Cascadia Mono"
 
 
 @dataclass(frozen=True)
+class Spacing:
+    """Design System 间距刻度（4px 基线）。"""
+
+    XXS: int = 2
+    XS: int = 4
+    SM: int = 8
+    MD: int = 12
+    LG: int = 16
+    XL: int = 20
+    XXL: int = 24
+    XXXL: int = 32
+
+
+SPACE = Spacing()
+
+
+@dataclass(frozen=True)
+class Radius:
+    """Design System 圆角刻度。"""
+
+    XS: int = 4
+    SM: int = 6
+    MD: int = 8
+    LG: int = 10
+    XL: int = 12
+    PILL: int = 999
+
+
+RADIUS = Radius()
+
+
+@dataclass(frozen=True)
+class Shadow:
+    """Design System 层级规范。
+
+    Qt QSS 不支持 box-shadow，界面以「背景明度 + 1px 边框 + 柔和悬停」
+    表达层级；弹层/Toast 通过半透明遮罩与更高明度 surface 体现浮层。
+    """
+
+    CARD_BLUR: int = 18
+    CARD_OFFSET_Y: int = 4
+    DIALOG_BLUR: int = 32
+    DIALOG_OFFSET_Y: int = 10
+    OVERLAY_ALPHA: float = 0.68
+
+
+SHADOW = Shadow()
+
+
+@dataclass(frozen=True)
+class Layout:
+    """布局常量：侧边栏、顶栏、页面边距与常用尺寸。"""
+
+    SIDEBAR_WIDTH: int = 224
+    SIDEBAR_COLLAPSED_WIDTH: int = 64
+    TOPBAR_HEIGHT: int = 54
+    STATUS_HEIGHT: int = 28
+    PAGE_MARGIN_X: int = 24
+    PAGE_MARGIN_COMPACT_X: int = 16
+    PAGE_MARGIN_TOP: int = 18
+    PAGE_MARGIN_BOTTOM: int = 16
+    CARD_RADIUS: int = 10
+    CONTROL_RADIUS: int = 8
+    CONTROL_HEIGHT: int = 34
+    ROW_HEIGHT: int = 48
+    HEADER_HEIGHT: int = 40
+    COMPACT_BREAKPOINT: int = 1100
+
+
+LAYOUT = Layout()
+
+
+@dataclass(frozen=True)
+class Typography:
+    """字体层级（QSS 使用像素，Python 侧保留同一组数值便于自绘控件）。"""
+
+    PAGE_TITLE: int = 22
+    PAGE_SUBTITLE: int = 13
+    SECTION_TITLE: int = 14
+    CARD_TITLE: int = 13
+    BODY: int = 13
+    CAPTION: int = 11
+    TABLE: int = 12
+    TABLE_HEADER: int = 11
+    METRIC: int = 24
+    EYEBROW: int = 10
+
+
+TYPE = Typography()
+
+
+@dataclass(frozen=True)
 class ThemeTokens:
     """一套主题的语义颜色。所有控件只引用语义名，不直接写死颜色。"""
 
     bg: str
     bg_alt: str
+    sidebar: str
     surface: str
     surface_alt: str
     elevated: str
+    input: str
     border: str
     border_strong: str
     text: str
@@ -80,71 +174,95 @@ class ThemeTokens:
     danger_soft: str
     info: str
     info_soft: str
+    overlay: str
+    chart_1: str
+    chart_2: str
+    chart_3: str
+    chart_4: str
+    chart_5: str
 
 
-# 方案 A：深色科技风（主背景 #101827 / 面板 #1B2638 / 强调 #8065E8 / #A78BFA）
+# 方案 B：蓝调 Fluent（深色）——中性蓝灰底 + Windows 蓝品牌强调色。
 DARK = ThemeTokens(
-    bg="#101827",
-    bg_alt="#0B1220",
-    surface="#151F30",
-    surface_alt="#1B2638",
-    elevated="#243249",
-    border="#2C3A4F",
-    border_strong="#3B4C66",
-    text="#F1F5F9",
-    text_secondary="#A8B6CA",
-    text_muted="#74839B",
-    accent="#8065E8",
-    accent_hover="#9179F0",
-    accent_pressed="#6A4FD2",
-    accent_fg="#A78BFA",
-    accent_soft="#2A2450",
-    selection="#27324B",
-    hover="#1E2A3E",
-    success="#3DDC97",
-    success_soft="#123A2C",
-    warning="#F0B429",
-    warning_soft="#3A2D14",
+    bg="#0F141B",
+    bg_alt="#0B1016",
+    sidebar="#121821",
+    surface="#151C26",
+    surface_alt="#1B2431",
+    elevated="#202B3A",
+    input="#0F161F",
+    border="#263241",
+    border_strong="#34465B",
+    text="#EDF2F7",
+    text_secondary="#A8B5C7",
+    text_muted="#7C8CA1",
+    accent="#3B82F6",
+    accent_hover="#60A5FA",
+    accent_pressed="#2563EB",
+    accent_fg="#93C5FD",
+    accent_soft="#172A47",
+    selection="#1B3254",
+    hover="#1D2735",
+    success="#4ADE80",
+    success_soft="#113326",
+    warning="#FBBF24",
+    warning_soft="#3A2A0E",
     danger="#F87171",
-    danger_soft="#3B1D26",
-    info="#60A5FA",
-    info_soft="#172740",
+    danger_soft="#3B1A20",
+    info="#38BDF8",
+    info_soft="#0F2C42",
+    overlay="rgba(4, 8, 14, 0.72)",
+    chart_1="#60A5FA",
+    chart_2="#34D399",
+    chart_3="#FBBF24",
+    chart_4="#38BDF8",
+    chart_5="#F472B6",
 )
 
-# 浅色：同一品牌色的浅色适配，不引入第二套品牌。
+# 浅色：同一蓝色品牌的清爽中性适配。
 LIGHT = ThemeTokens(
-    bg="#F4F3FA",
-    bg_alt="#ECEAF6",
+    bg="#F5F7FA",
+    bg_alt="#EEF2F7",
+    sidebar="#FFFFFF",
     surface="#FFFFFF",
-    surface_alt="#F7F6FC",
+    surface_alt="#F8FAFC",
     elevated="#FFFFFF",
-    border="#E2DFF0",
-    border_strong="#CFC9E4",
-    text="#1A1730",
-    text_secondary="#5C5775",
-    text_muted="#8B86A1",
-    accent="#6C4FD8",
-    accent_hover="#7B5EE6",
-    accent_pressed="#5A3EC2",
-    accent_fg="#5B3FC4",
-    accent_soft="#EFEAFF",
-    selection="#E8E2FB",
-    hover="#F1EFFA",
+    input="#FFFFFF",
+    border="#E2E8F0",
+    border_strong="#CBD5E1",
+    text="#0F172A",
+    text_secondary="#475569",
+    text_muted="#64748B",
+    accent="#2563EB",
+    accent_hover="#1D4ED8",
+    accent_pressed="#1E40AF",
+    accent_fg="#1D4ED8",
+    accent_soft="#EAF2FF",
+    selection="#DCE9FF",
+    hover="#F1F5F9",
     success="#15803D",
-    success_soft="#E4F5EA",
+    success_soft="#E7F6EC",
     warning="#B45309",
-    warning_soft="#FDF1DF",
-    danger="#C62828",
-    danger_soft="#FCE8E8",
-    info="#1D4ED8",
-    info_soft="#E7EEFD",
+    warning_soft="#FEF3C7",
+    danger="#DC2626",
+    danger_soft="#FEE2E2",
+    info="#0369A1",
+    info_soft="#E0F2FE",
+    overlay="rgba(15, 23, 42, 0.36)",
+    chart_1="#2563EB",
+    chart_2="#16A34A",
+    chart_3="#D97706",
+    chart_4="#0891B2",
+    chart_5="#DB2777",
 )
 
 _QSS = Template(
     """
+/* ================= 全局 ================= */
 QWidget {
     color: $text;
     font-family: "Microsoft YaHei UI", "Segoe UI", "PingFang SC", sans-serif;
+    font-size: 13px;
 }
 QMainWindow, QDialog {
     background: $bg;
@@ -154,61 +272,120 @@ QToolTip {
     color: $text;
     border: 1px solid $border_strong;
     border-radius: 6px;
-    padding: 5px 8px;
+    padding: 6px 9px;
+    font-size: 12px;
 }
-QWidget#Root {
+QWidget#Root, QWidget#Workspace, QWidget#ContentRoot, QWidget#Page {
     background: $bg;
 }
-QWidget#ContentRoot {
+QWidget#Page {
+    background: transparent;
+}
+QScrollArea {
+    border: none;
+    background: transparent;
+}
+QScrollArea > QWidget > QWidget {
+    background: transparent;
+}
+QWidget#PageScroll {
     background: $bg;
+}
+QSplitter::handle {
+    background: $border;
 }
 
-/* ---------------- 侧边栏 ---------------- */
+/* ================= 侧边栏 ================= */
 QWidget#Sidebar {
-    background: $surface;
+    background: $sidebar;
     border-right: 1px solid $border;
 }
+QWidget#SidebarContent {
+    background: $sidebar;
+}
+QScrollArea#SidebarScroll, QScrollArea#SidebarScroll > QWidget > QWidget {
+    background: $sidebar;
+    border: none;
+}
 QLabel#BrandTitle {
-    font-size: 14px;
+    font-size: 15px;
     font-weight: 600;
     color: $text;
 }
 QLabel#BrandSubtitle {
     font-size: 8px;
-    letter-spacing: 1px;
+    font-weight: 600;
+    letter-spacing: 0.3px;
     color: $text_muted;
 }
 QLabel#SidebarSection {
-    font-size: 9px;
-    font-weight: 600;
-    letter-spacing: 1px;
+    font-size: 10px;
+    font-weight: 700;
+    letter-spacing: 1.2px;
     color: $text_muted;
     padding: 0 12px;
 }
 QPushButton[nav="true"] {
     text-align: left;
-    padding: 0 12px;
+    padding: 0 12px 0 11px;
     min-height: 38px;
     border: none;
+    border-left: 3px solid transparent;
     border-radius: 8px;
     background: transparent;
     color: $text_secondary;
-    font-size: 12px;
+    font-size: 13px;
     font-weight: 500;
 }
 QPushButton[nav="true"]:hover {
     background: $hover;
     color: $text;
 }
+QPushButton[nav="true"]:pressed {
+    background: $selection;
+}
 QPushButton[nav="true"]:checked {
     background: $accent_soft;
+    border-left: 3px solid $accent;
     color: $accent_fg;
     font-weight: 600;
+}
+QPushButton[nav="true"]:focus {
+    border-left: 3px solid $accent;
+}
+QPushButton[nav="true"]:disabled {
+    color: $text_muted;
+}
+QWidget#Sidebar[collapsed="true"] QPushButton[nav="true"] {
+    padding: 0;
+    border-left: 3px solid transparent;
+    text-align: center;
+}
+QWidget#Sidebar[collapsed="true"] QPushButton[nav="true"]:checked {
+    border-left: 3px solid $accent;
+}
+QPushButton#SidebarToggle {
+    padding: 0;
+    min-width: 28px;
+    max-width: 28px;
+    min-height: 28px;
+    max-height: 28px;
+    border: 1px solid transparent;
+    background: transparent;
+    color: $text_muted;
+}
+QPushButton#SidebarToggle:hover {
+    background: $hover;
+    border-color: $border;
+    color: $text;
+}
+QPushButton#SidebarToggle:pressed {
+    background: $selection;
 }
 QFrame#TrayCard {
     background: $surface_alt;
     border: 1px solid $border;
-    border-radius: 9px;
+    border-radius: 10px;
 }
 QLabel#TrayCardTitle {
     font-size: 12px;
@@ -216,28 +393,30 @@ QLabel#TrayCardTitle {
     color: $text;
 }
 QLabel#TrayCardText {
-    font-size: 10px;
+    font-size: 11px;
     color: $text_secondary;
 }
 QLabel#TrayCardStats {
-    font-size: 10px;
+    font-size: 11px;
     color: $text_muted;
 }
 QFrame#ThemeSwitch {
-    background: $bg;
+    background: $bg_alt;
     border: 1px solid $border;
-    border-radius: 7px;
+    border-radius: 8px;
 }
 QPushButton[theme="true"] {
     border: none;
-    border-radius: 5px;
+    border-radius: 6px;
     background: transparent;
     color: $text_muted;
-    padding: 4px 7px;
-    font-size: 10px;
+    padding: 3px 6px;
+    min-height: 22px;
+    font-size: 11px;
 }
 QPushButton[theme="true"]:hover {
     color: $text;
+    background: $hover;
 }
 QPushButton[theme="true"]:checked {
     color: $accent_fg;
@@ -245,67 +424,94 @@ QPushButton[theme="true"]:checked {
     border: 1px solid $border_strong;
 }
 QLabel#SidebarVersion {
-    font-size: 9px;
+    font-size: 10px;
     color: $text_muted;
 }
+QLabel#SidebarUser {
+    font-size: 11px;
+    color: $text_secondary;
+}
 
-/* ---------------- 顶栏 / 页头 ---------------- */
+/* ================= 顶栏 / 页头 ================= */
 QFrame#Topbar {
     background: $surface;
     border: none;
     border-bottom: 1px solid $border;
 }
 QLabel#BreadcrumbRoot {
-    font-size: 12px;
+    font-size: 13px;
     color: $text_muted;
 }
 QLabel#BreadcrumbSlash {
-    font-size: 12px;
+    font-size: 13px;
     color: $border_strong;
 }
 QLabel#BreadcrumbCurrent {
-    font-size: 12px;
-    color: $text_secondary;
+    font-size: 13px;
+    font-weight: 600;
+    color: $text;
 }
 QLabel#ConnectionPill {
-    font-size: 10px;
+    font-size: 12px;
+    font-weight: 500;
     color: $text_secondary;
     background: $surface_alt;
     border: 1px solid $border;
-    border-radius: 7px;
-    padding: 5px 9px;
+    border-radius: 10px;
+    padding: 5px 12px;
+}
+QFrame#StatusPill {
+    background: $surface_alt;
+    border: 1px solid $border;
+    border-radius: 10px;
+}
+QFrame#StatusPill QLabel {
+    font-size: 12px;
+    color: $text_secondary;
+}
+QFrame#PageHeader {
+    background: transparent;
 }
 QLabel#PageEyebrow {
-    font-size: 9px;
+    font-size: 10px;
     font-weight: 700;
     letter-spacing: 1.4px;
     color: $accent_fg;
 }
 QLabel#PageTitle {
-    font-size: 21px;
+    font-size: 22px;
     font-weight: 600;
     color: $text;
 }
 QLabel#PageSubtitle {
-    font-size: 12px;
+    font-size: 13px;
     color: $text_secondary;
 }
 QLabel#SectionTitle {
+    font-size: 14px;
+    font-weight: 600;
+    color: $text;
+}
+QLabel#CardTitle {
     font-size: 13px;
     font-weight: 600;
     color: $text;
 }
+QLabel#CardSubtitle {
+    font-size: 11px;
+    color: $text_muted;
+}
 QLabel#DialogTitle {
-    font-size: 17px;
+    font-size: 18px;
     font-weight: 600;
     color: $text;
 }
 QLabel#DialogLead {
-    font-size: 10px;
-    color: $text_muted;
+    font-size: 12px;
+    color: $text_secondary;
 }
 QLabel#FieldLabel {
-    font-size: 11px;
+    font-size: 12px;
     font-weight: 500;
     color: $text_secondary;
 }
@@ -322,41 +528,59 @@ QFrame#DialogBanner[tone="danger"] {
     background: $danger_soft;
     border-color: $danger;
 }
+QFrame#DialogBanner[tone="info"] {
+    background: $info_soft;
+    border-color: $info;
+}
 QFrame#DialogBanner QLabel {
-    font-size: 10px;
+    font-size: 12px;
     color: $text_secondary;
 }
 QLabel#CardHint {
-    font-size: 10px;
+    font-size: 11px;
     color: $text_muted;
 }
 QLabel#Muted {
     color: $text_muted;
-    font-size: 10px;
+    font-size: 11px;
 }
 QLabel#Secondary {
     color: $text_secondary;
+    font-size: 12px;
+}
+QLabel#BodyText {
+    color: $text;
+    font-size: 13px;
 }
 QLabel#ErrorLabel {
     color: $danger;
-    font-size: 11px;
+    font-size: 12px;
 }
 QLabel#SuccessLabel {
     color: $success;
-    font-size: 11px;
+    font-size: 12px;
 }
 QLabel#WarningLabel {
     color: $warning;
-    font-size: 11px;
+    font-size: 12px;
+}
+QLabel#InfoLabel {
+    color: $info;
+    font-size: 12px;
 }
 QLabel#EmptyTitle {
-    font-size: 15px;
+    font-size: 16px;
     font-weight: 600;
     color: $text;
 }
 QLabel#EmptyText {
-    font-size: 11px;
+    font-size: 12px;
     color: $text_muted;
+}
+QFrame#EmptyIcon {
+    background: $accent_soft;
+    border: 1px solid $border;
+    border-radius: 18px;
 }
 QFrame#Divider {
     background: $border;
@@ -371,49 +595,107 @@ QFrame#VDivider {
     min-width: 1px;
 }
 
-/* ---------------- 卡片 ---------------- */
-QFrame#Card {
-    background: $surface;
-    border: 1px solid $border;
-    border-radius: 11px;
-}
-QFrame#ToolbarCard {
-    background: $surface;
-    border: 1px solid $border;
-    border-radius: 11px;
-}
+/* ================= 卡片 ================= */
+QFrame#Card,
+QFrame#ToolbarCard,
+QFrame#SectionCard,
+QFrame#MetricCard,
 QFrame[MetricCard="true"] {
     background: $surface;
     border: 1px solid $border;
-    border-radius: 11px;
+    border-radius: 10px;
+}
+QFrame#ToolbarCard {
+    background: $surface;
+}
+QFrame#SubtleCard {
+    background: $surface_alt;
+    border: 1px solid $border;
+    border-radius: 10px;
+}
+QFrame#InfoBanner {
+    background: $info_soft;
+    border: 1px solid $border_strong;
+    border-radius: 10px;
+}
+QFrame#InfoBanner[tone="warning"] {
+    background: $warning_soft;
+    border-color: $warning;
+}
+QFrame#InfoBanner[tone="danger"] {
+    background: $danger_soft;
+    border-color: $danger;
+}
+QFrame#InfoBanner[tone="success"] {
+    background: $success_soft;
+    border-color: $success;
+}
+QFrame#InfoBanner QLabel {
+    color: $text_secondary;
+    font-size: 12px;
+}
+QFrame#ChartCard {
+    background: $surface;
+    border: 1px solid $border;
+    border-radius: 10px;
 }
 QLabel[MetricTitle="true"] {
-    font-size: 11px;
+    font-size: 12px;
     color: $text_secondary;
 }
 QLabel[MetricValue="true"] {
-    font-size: 23px;
+    font-size: 24px;
     font-weight: 600;
     color: $text;
 }
+QLabel[CompactValue="true"] {
+    font-size: 19px;
+    font-weight: 600;
+    color: $text;
+}
+QLabel[SubSectionTitle="true"] {
+    font-size: 12px;
+    font-weight: 600;
+    color: $text_secondary;
+    padding-top: 6px;
+}
+QLabel#SelectionInfo {
+    background: $surface_alt;
+    border: 1px solid $border;
+    border-radius: 8px;
+    padding: 8px 10px;
+    color: $text_secondary;
+    font-size: 12px;
+}
+QLabel#SelectionInfo[tone="danger"] {
+    background: $danger_soft;
+    border-color: $danger;
+    color: $danger;
+}
+QLabel#SelectionInfo[tone="warning"] {
+    background: $warning_soft;
+    border-color: $warning;
+    color: $warning;
+}
 QLabel[MetricHint="true"] {
-    font-size: 10px;
+    font-size: 11px;
     color: $text_muted;
 }
 QLabel[MetricIcon="accent"] { color: $accent_fg; }
 QLabel[MetricIcon="success"] { color: $success; }
 QLabel[MetricIcon="warning"] { color: $warning; }
 QLabel[MetricIcon="info"] { color: $info; }
+QLabel[MetricIcon="danger"] { color: $danger; }
 
-/* ---------------- 按钮 ---------------- */
+/* ================= 按钮 ================= */
 QPushButton {
     background: $surface;
     border: 1px solid $border_strong;
-    border-radius: 7px;
-    padding: 6px 12px;
-    min-height: 32px;
+    border-radius: 8px;
+    padding: 0 14px;
+    min-height: 34px;
     color: $text;
-    font-size: 12px;
+    font-size: 13px;
     font-weight: 500;
 }
 QPushButton:hover {
@@ -451,6 +733,10 @@ QPushButton[variant="primary"]:disabled {
     border-color: $border_strong;
     color: $surface;
 }
+QPushButton[variant="primary"]:focus {
+    border: 2px solid $accent_fg;
+    padding: 0 13px;
+}
 QPushButton[variant="danger"] {
     color: $danger;
     border-color: $border;
@@ -460,6 +746,27 @@ QPushButton[variant="danger"]:hover {
     background: $danger_soft;
     border-color: $danger;
 }
+QPushButton[variant="danger"]:pressed {
+    background: $danger_soft;
+    border-color: $danger;
+}
+QPushButton[variant="danger"]:focus {
+    border-color: $danger;
+}
+QPushButton[variant="dangerSolid"] {
+    background: $danger;
+    border-color: $danger;
+    color: #FFFFFF;
+    font-weight: 600;
+}
+QPushButton[variant="dangerSolid"]:hover {
+    background: $danger;
+    border-color: $danger;
+}
+QPushButton[variant="dangerSolid"]:pressed {
+    background: $danger;
+    border-color: $danger;
+}
 QPushButton[variant="ghost"] {
     background: transparent;
     border-color: transparent;
@@ -467,20 +774,25 @@ QPushButton[variant="ghost"] {
 }
 QPushButton[variant="ghost"]:hover {
     background: $hover;
+    border-color: $border;
     color: $text;
 }
 QPushButton[variant="ghost"]:pressed {
     background: $selection;
 }
+QPushButton[variant="ghost"]:focus {
+    border-color: $accent;
+}
 QPushButton[segment="true"] {
-    border-radius: 7px;
+    border-radius: 8px;
     border: 1px solid $border;
-    background: $bg;
-    padding: 5px 14px;
+    background: $bg_alt;
+    padding: 0 16px;
     color: $text_secondary;
 }
 QPushButton[segment="true"]:hover {
     color: $text;
+    border-color: $border_strong;
 }
 QPushButton[segment="true"]:checked {
     background: $surface;
@@ -488,12 +800,15 @@ QPushButton[segment="true"]:checked {
     color: $accent_fg;
     font-weight: 600;
 }
+QPushButton[segment="true"]:focus {
+    border-color: $accent;
+}
 QPushButton[iconOnly="true"] {
     padding: 4px;
-    min-width: 30px;
-    max-width: 30px;
-    min-height: 30px;
-    max-height: 30px;
+    min-width: 32px;
+    max-width: 32px;
+    min-height: 32px;
+    max-height: 32px;
     border-color: transparent;
     background: transparent;
     color: $text_secondary;
@@ -503,22 +818,59 @@ QPushButton[iconOnly="true"]:hover {
     border-color: $border;
     color: $text;
 }
+QPushButton[iconOnly="true"]:pressed {
+    background: $selection;
+}
+QPushButton[iconOnly="true"]:focus {
+    border-color: $accent;
+}
+QPushButton[iconOnly="true"]:disabled {
+    background: transparent;
+    border-color: transparent;
+    color: $text_muted;
+}
 
-/* ---------------- 输入控件 ---------------- */
-QLineEdit, QSpinBox, QComboBox {
-    background: $surface;
+/* ================= 输入控件 ================= */
+QLineEdit, QSpinBox, QDoubleSpinBox, QComboBox, QTimeEdit {
+    background: $input;
     border: 1px solid $border_strong;
-    border-radius: 7px;
-    padding: 5px 24px 5px 9px;
+    border-radius: 8px;
+    padding: 5px 10px;
     min-height: 24px;
     color: $text;
+    font-size: 13px;
     selection-background-color: $accent;
     selection-color: #FFFFFF;
 }
-QComboBox::drop-down {
+QComboBox, QTimeEdit {
+    padding-right: 28px;
+}
+QLineEdit#SearchInput {
+    padding-left: 32px;
+}
+QLineEdit:hover, QSpinBox:hover, QDoubleSpinBox:hover,
+QComboBox:hover, QTimeEdit:hover {
+    border-color: $text_muted;
+    background: $input;
+}
+QLineEdit:focus, QSpinBox:focus, QDoubleSpinBox:focus,
+QComboBox:focus, QTimeEdit:focus {
+    border: 1px solid $accent;
+    background: $surface;
+}
+QLineEdit:disabled, QSpinBox:disabled, QDoubleSpinBox:disabled,
+QComboBox:disabled, QTimeEdit:disabled {
+    background: $surface_alt;
+    color: $text_muted;
+    border-color: $border;
+}
+QLineEdit:read-only {
+    background: $surface_alt;
+}
+QComboBox::drop-down, QTimeEdit::drop-down {
     subcontrol-origin: padding;
     subcontrol-position: center right;
-    width: 22px;
+    width: 26px;
     border: none;
     background: transparent;
 }
@@ -527,19 +879,9 @@ QComboBox::down-arrow {
     width: 12px;
     height: 12px;
 }
-QLineEdit:hover, QSpinBox:hover, QComboBox:hover {
-    border-color: $border_strong;
-}
-QLineEdit:focus, QSpinBox:focus, QComboBox:focus {
-    border-color: $accent;
-    background: $surface;
-}
-QLineEdit:disabled, QSpinBox:disabled, QComboBox:disabled {
-    background: $surface_alt;
-    color: $text_muted;
-    border-color: $border;
-}
-QSpinBox::up-button, QSpinBox::down-button {
+QSpinBox::up-button, QSpinBox::down-button,
+QDoubleSpinBox::up-button, QDoubleSpinBox::down-button,
+QTimeEdit::up-button, QTimeEdit::down-button {
     width: 0px;
     border: none;
     background: transparent;
@@ -547,95 +889,155 @@ QSpinBox::up-button, QSpinBox::down-button {
 QComboBox QAbstractItemView {
     background: $elevated;
     border: 1px solid $border_strong;
-    border-radius: 7px;
-    padding: 4px;
+    border-radius: 8px;
+    padding: 5px;
     outline: 0;
     selection-background-color: $accent_soft;
     selection-color: $text;
+    font-size: 13px;
 }
-QCheckBox {
+QComboBox QAbstractItemView::item {
+    padding: 6px 8px;
+    min-height: 24px;
+    border-radius: 5px;
+}
+QCheckBox, QRadioButton {
     color: $text;
-    spacing: 7px;
-    font-size: 11px;
+    spacing: 8px;
+    font-size: 12px;
+    min-height: 22px;
 }
-QCheckBox::indicator {
-    width: 15px;
-    height: 15px;
+QCheckBox::indicator, QRadioButton::indicator {
+    width: 16px;
+    height: 16px;
     border: 1px solid $border_strong;
     border-radius: 4px;
-    background: $surface;
+    background: $input;
 }
-QCheckBox::indicator:hover {
+QRadioButton::indicator {
+    border-radius: 8px;
+}
+QCheckBox::indicator:hover, QRadioButton::indicator:hover {
     border-color: $accent;
 }
 QCheckBox::indicator:checked {
     background: $accent;
     border-color: $accent;
+    image: url("$check");
 }
-QCheckBox:disabled {
+QCheckBox::indicator:checked:disabled {
+    background: $border_strong;
+    border-color: $border_strong;
+}
+QCheckBox::indicator:focus, QRadioButton::indicator:focus {
+    border-color: $accent;
+}
+QCheckBox:disabled, QRadioButton:disabled {
     color: $text_muted;
 }
+QGroupBox {
+    background: $surface_alt;
+    border: 1px solid $border;
+    border-radius: 10px;
+    margin-top: 14px;
+    padding: 14px 12px 12px 12px;
+    font-size: 12px;
+    font-weight: 600;
+    color: $text_secondary;
+}
+QGroupBox::title {
+    subcontrol-origin: margin;
+    subcontrol-position: top left;
+    left: 12px;
+    padding: 0 6px;
+}
 
-/* ---------------- 表格 ---------------- */
-QTableWidget {
+/* ================= 表格 ================= */
+QTableWidget, QTableView {
     background: $surface;
-    alternate-background-color: $surface_alt;
+    alternate-background-color: $surface;
     border: none;
     gridline-color: transparent;
     selection-background-color: $selection;
     selection-color: $text;
     outline: 0;
-    font-size: 11px;
+    font-size: 12px;
 }
-QTableWidget::item {
-    padding: 8px 12px;
+QTableWidget::item, QTableView::item {
+    padding: 7px 10px;
     border-bottom: 1px solid $border;
 }
-QTableWidget::item:hover {
+QTableWidget::item:hover, QTableView::item:hover {
     background: $hover;
 }
-QTableWidget::item:selected {
+QTableWidget::item:selected, QTableView::item:selected {
     background: $selection;
     color: $text;
+}
+QTableWidget::item:focus {
+    outline: 0;
 }
 QHeaderView::section {
     background: $surface_alt;
     color: $text_secondary;
     border: none;
     border-bottom: 1px solid $border;
-    padding: 8px 12px;
-    font-size: 10px;
+    padding: 0 10px;
+    font-size: 11px;
     font-weight: 600;
 }
 QTableCornerButton::section {
     background: $surface_alt;
     border: none;
 }
-QPlainTextEdit {
+QListWidget {
+    background: $input;
+    border: 1px solid $border;
+    border-radius: 8px;
+    padding: 4px;
+    outline: 0;
+}
+QListWidget::item {
+    padding: 6px 8px;
+    border-radius: 6px;
+}
+QListWidget::item:hover {
+    background: $hover;
+}
+QListWidget::item:selected {
+    background: $selection;
+    color: $text;
+}
+QPlainTextEdit, QTextEdit {
     background: $bg_alt;
     border: 1px solid $border;
-    border-radius: 9px;
-    padding: 9px;
+    border-radius: 10px;
+    padding: 10px;
     color: $text_secondary;
     selection-background-color: $accent;
     selection-color: #FFFFFF;
+    font-size: 12px;
 }
-QScrollArea {
-    border: none;
-    background: transparent;
+QPlainTextEdit#LogView {
+    background: $bg_alt;
+    border: 1px solid $border;
+    border-radius: 10px;
+    padding: 8px 12px;
 }
-QScrollArea > QWidget > QWidget {
-    background: transparent;
+QPlainTextEdit:focus, QTextEdit:focus {
+    border-color: $accent;
 }
+
+/* ================= 滚动条 ================= */
 QScrollBar:vertical {
     background: transparent;
-    width: 10px;
+    width: 11px;
     margin: 2px;
 }
 QScrollBar::handle:vertical {
     background: $border_strong;
     border-radius: 4px;
-    min-height: 28px;
+    min-height: 30px;
 }
 QScrollBar::handle:vertical:hover {
     background: $text_muted;
@@ -648,13 +1050,13 @@ QScrollBar::add-page:vertical, QScrollBar::sub-page:vertical {
 }
 QScrollBar:horizontal {
     background: transparent;
-    height: 10px;
+    height: 11px;
     margin: 2px;
 }
 QScrollBar::handle:horizontal {
     background: $border_strong;
     border-radius: 4px;
-    min-width: 28px;
+    min-width: 30px;
 }
 QScrollBar::handle:horizontal:hover {
     background: $text_muted;
@@ -665,11 +1067,19 @@ QScrollBar::add-line:horizontal, QScrollBar::sub-line:horizontal {
 QScrollBar::add-page:horizontal, QScrollBar::sub-page:horizontal {
     background: transparent;
 }
+
+/* ================= 状态栏 / 菜单 / 弹窗 ================= */
 QStatusBar {
     background: $surface;
     border-top: 1px solid $border;
     color: $text_secondary;
-    font-size: 10px;
+    font-size: 11px;
+    min-height: 26px;
+}
+QStatusBar QLabel {
+    color: $text_secondary;
+    font-size: 11px;
+    padding: 0 6px;
 }
 QStatusBar::item {
     border: none;
@@ -677,45 +1087,143 @@ QStatusBar::item {
 QMenu {
     background: $elevated;
     border: 1px solid $border_strong;
-    border-radius: 8px;
+    border-radius: 9px;
     padding: 5px;
 }
 QMenu::item {
-    padding: 6px 26px 6px 12px;
-    border-radius: 5px;
+    padding: 7px 28px 7px 12px;
+    border-radius: 6px;
     color: $text;
-    font-size: 11px;
+    font-size: 12px;
 }
 QMenu::item:selected {
     background: $accent_soft;
     color: $text;
 }
+QMenu::item:disabled {
+    color: $text_muted;
+}
 QMenu::separator {
     height: 1px;
     background: $border;
-    margin: 4px 6px;
+    margin: 5px 6px;
 }
-QMessageBox {
+QMenu::icon {
+    padding-left: 8px;
+}
+QMessageBox, QFileDialog, QInputDialog, QProgressDialog {
     background: $bg;
 }
 QMessageBox QLabel {
     color: $text;
+    font-size: 13px;
 }
-QFileDialog {
-    background: $bg;
+QFileDialog QLabel {
+    color: $text;
 }
 QProgressBar {
     background: $bg_alt;
     border: 1px solid $border;
     border-radius: 5px;
     max-height: 8px;
+    text-align: center;
 }
 QProgressBar::chunk {
     background: $accent;
     border-radius: 5px;
 }
-QProgressDialog {
-    background: $bg;
+QFrame#ClosingOverlay {
+    background-color: $overlay;
+}
+QLabel#ClosingOverlayText {
+    color: #FFFFFF;
+    font-size: 15px;
+    font-weight: 600;
+}
+QFrame#Toast {
+    background: $elevated;
+    border: 1px solid $border_strong;
+    border-radius: 10px;
+}
+QLabel#ToastText {
+    color: $text;
+    font-size: 12px;
+}
+QWidget#BusyBar {
+    background: transparent;
+}
+QFrame#SettingsNav {
+    background: $surface;
+    border: 1px solid $border;
+    border-radius: 12px;
+}
+QPushButton[settingsNav="true"] {
+    text-align: left;
+    padding: 0 12px;
+    min-height: 38px;
+    border: none;
+    border-radius: 8px;
+    background: transparent;
+    color: $text_secondary;
+    font-size: 13px;
+}
+QPushButton[settingsNav="true"]:hover {
+    background: $hover;
+    color: $text;
+}
+QPushButton[settingsNav="true"]:checked {
+    background: $accent_soft;
+    color: $accent_fg;
+    font-weight: 600;
+}
+QPushButton[settingsNav="true"]:focus {
+    border: 1px solid $accent;
+}
+QLabel#Preview {
+    background: $bg_alt;
+    border: 1px solid $border;
+    border-radius: 8px;
+    color: $text_muted;
+    font-size: 11px;
+}
+QFrame#StatTile {
+    background: $surface_alt;
+    border: 1px solid $border;
+    border-radius: 9px;
+}
+QLabel#StatTileLabel {
+    color: $text_muted;
+    font-size: 11px;
+}
+QLabel#StatTileValue {
+    color: $text;
+    font-size: 14px;
+    font-weight: 600;
+}
+QLabel#Badge {
+    padding: 2px 9px;
+    border-radius: 10px;
+    font-size: 11px;
+    font-weight: 600;
+}
+QLabel#Badge[tone="success"] { background: $success_soft; color: $success; }
+QLabel#Badge[tone="warning"] { background: $warning_soft; color: $warning; }
+QLabel#Badge[tone="danger"] { background: $danger_soft; color: $danger; }
+QLabel#Badge[tone="info"] { background: $info_soft; color: $info; }
+QLabel#Badge[tone="accent"] { background: $accent_soft; color: $accent_fg; }
+QLabel#Badge[tone="neutral"] { background: $surface_alt; color: $text_secondary; }
+QFrame#ActivityRow {
+    background: transparent;
+    border-bottom: 1px solid $border;
+}
+QFrame#QuickAction {
+    background: $surface_alt;
+    border: 1px solid $border;
+    border-radius: 10px;
+}
+QFrame#QuickAction:hover {
+    background: $hover;
+    border-color: $border_strong;
 }
 """
 )
@@ -784,7 +1292,7 @@ def apply_title_bar(widget: QWidget, dark: bool) -> None:
         flags = 0x0001 | 0x0002 | 0x0004 | 0x0010 | 0x0020  # FRAMECHANGED
         ctypes.windll.user32.SetWindowPos(hwnd, 0, 0, 0, 0, 0, flags)
         # Windows 11 的窗口边框也跟随主题；不支持时忽略返回值。
-        border = ctypes.c_int(0x001A1715 if dark else -1)  # COLORREF (#101827 / 默认)
+        border = ctypes.c_int(0x211812 if dark else -1)  # COLORREF (sidebar #121821)
         ctypes.windll.dwmapi.DwmSetWindowAttribute(
             hwnd, 34, ctypes.byref(border), ctypes.sizeof(border)
         )
@@ -800,23 +1308,31 @@ def app_is_dark() -> bool:
     return app.palette().color(QPalette.ColorRole.Window).lightness() < 128
 
 
-def _chevron_png(color: str) -> str:
-    """生成下拉箭头 PNG（QSS 无法用纯样式绘制三角），并返回正斜杠路径。"""
+def _theme_asset(name: str, color: str, size: int) -> str:
+    """生成 QSS 所需的着色 PNG（下拉箭头/复选勾），返回正斜杠路径。"""
     from . import icons
 
     base = QStandardPaths.writableLocation(
         QStandardPaths.StandardLocation.CacheLocation
     )
-    directory = Path(base or tempfile.gettempdir()) / "dlr-ui"
+    directory = Path(base or tempfile.gettempdir()) / "dlr-ui-v2"
     try:
         directory.mkdir(parents=True, exist_ok=True)
-        target = directory / f"chevron-{color.lstrip('#')}.png"
+        target = directory / f"{name}-{color.lstrip('#')}-{size}.png"
         if not target.exists():
-            icons.pixmap("chevron-down", color, 12).save(str(target), "PNG")
+            icons.pixmap(name, color, size).save(str(target), "PNG")
         return target.as_posix()
     except OSError:
-        logger.debug("生成下拉箭头图标失败", exc_info=True)
+        logger.debug("生成主题 QSS 资源失败: %s", name, exc_info=True)
         return ""
+
+
+def _chevron_png(color: str) -> str:
+    return _theme_asset("chevron-down", color, 12)
+
+
+def _check_png(color: str) -> str:
+    return _theme_asset("check", color, 12)
 
 
 class ThemeManager(QObject):
@@ -914,6 +1430,7 @@ class ThemeManager(QObject):
         self._app.setPalette(self._palette(tokens))
         values = dict(tokens.__dict__)
         values["chevron"] = _chevron_png(tokens.text_muted)
+        values["check"] = _check_png("#FFFFFF")
         self._app.setStyleSheet(_QSS.substitute(values))
         self._refresh_title_bars()
         self.theme_changed.emit(self._effective)

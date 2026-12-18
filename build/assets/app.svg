@@ -1,0 +1,19 @@
+﻿<svg xmlns="http://www.w3.org/2000/svg" width="512" height="512" viewBox="0 0 512 512" fill="none">
+  <title>DouyinLiveRecorder D-Loop Brand Mark</title>
+  <desc>Original abstract "D" signal loop with a hollow transparent center and a core play wedge. No background plate.</desc>
+  <defs>
+    <linearGradient id="ring" x1="112" y1="72" x2="402" y2="438" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#4FA8FF"/>
+      <stop offset="0.52" stop-color="#2563EB"/>
+      <stop offset="1" stop-color="#1D4FD7"/>
+    </linearGradient>
+    <linearGradient id="core" x1="226" y1="204" x2="318" y2="310" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#7DE8FF"/>
+      <stop offset="1" stop-color="#0EA5E9"/>
+    </linearGradient>
+  </defs>
+  <path d="M 232 408 H 188 Q 136 408 136 356 V 156 Q 136 104 188 104 H 232 C 316 104 384 172 384 256 C 384 340 316 408 232 408 Z"
+        stroke="url(#ring)" stroke-width="68" stroke-linecap="round" stroke-linejoin="round"/>
+  <path d="M 226 207 L 226 305 L 307 256 Z"
+        fill="url(#core)" stroke="url(#core)" stroke-width="22" stroke-linejoin="round" stroke-linecap="round"/>
+</svg>

@@ -36,6 +36,9 @@ KEY_ARCHIVE_ROOT_DIR = "archive.root_dir"
 KEY_ARCHIVE_FOLDER_TEMPLATE = "archive.folder_template"
 KEY_ARCHIVE_NAME_TEMPLATE = "archive.name_template"
 KEY_ARCHIVE_DELETE_SOURCE = "archive.delete_source"
+KEY_POSTPROCESS_ENABLED = "recording.postprocess_enabled"
+KEY_AUTO_MONITOR_DEFAULT = "recording.auto_monitor_default"
+KEY_KEEP_SOURCE = "recording.keep_source"
 
 DEFAULT_MONITOR_INTERVAL_S = 120.0
 DEFAULT_MIN_FREE_MB = 512
@@ -73,6 +76,9 @@ class AppSettings:
     archive_folder_template: str = DEFAULT_FOLDER_TEMPLATE
     archive_name_template: str = DEFAULT_NAME_TEMPLATE
     archive_delete_source: bool = False
+    postprocess_enabled: bool = True
+    auto_monitor_default: bool = True
+    keep_source: bool = True
 
 
 def validate_ffmpeg_path(value: str) -> str:
@@ -218,6 +224,9 @@ class SettingsService:
             archive_folder_template=DEFAULT_FOLDER_TEMPLATE,
             archive_name_template=DEFAULT_NAME_TEMPLATE,
             archive_delete_source=False,
+            postprocess_enabled=True,
+            auto_monitor_default=True,
+            keep_source=True,
         )
 
     def load(self) -> AppSettings:
@@ -264,6 +273,21 @@ class SettingsService:
                 defaults.archive_delete_source,
                 validate_bool,
             ),
+            postprocess_enabled=self._load_value(
+                KEY_POSTPROCESS_ENABLED,
+                defaults.postprocess_enabled,
+                validate_bool,
+            ),
+            auto_monitor_default=self._load_value(
+                KEY_AUTO_MONITOR_DEFAULT,
+                defaults.auto_monitor_default,
+                validate_bool,
+            ),
+            keep_source=self._load_value(
+                KEY_KEEP_SOURCE,
+                defaults.keep_source,
+                validate_bool,
+            ),
         )
         # 旧版本可能保存了默认命令名；若项目内已内置 FFmpeg，则优先使用内置版本。
         if current.ffmpeg_path in {"ffmpeg", "ffmpeg.exe"}:
@@ -303,6 +327,9 @@ class SettingsService:
                 settings.archive_name_template
             ),
             archive_delete_source=validate_bool(settings.archive_delete_source),
+            postprocess_enabled=validate_bool(settings.postprocess_enabled),
+            auto_monitor_default=validate_bool(settings.auto_monitor_default),
+            keep_source=validate_bool(settings.keep_source),
         )
         self._db.set_settings(
             {
@@ -318,6 +345,13 @@ class SettingsService:
                 KEY_ARCHIVE_DELETE_SOURCE: (
                     "1" if normalized.archive_delete_source else "0"
                 ),
+                KEY_POSTPROCESS_ENABLED: (
+                    "1" if normalized.postprocess_enabled else "0"
+                ),
+                KEY_AUTO_MONITOR_DEFAULT: (
+                    "1" if normalized.auto_monitor_default else "0"
+                ),
+                KEY_KEEP_SOURCE: "1" if normalized.keep_source else "0",
             }
         )
         logger.info(

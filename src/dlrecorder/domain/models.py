@@ -219,4 +219,8 @@ class Room:
     # 公开主播昵称（与 sec_uid 分别持久化；昵称不是唯一身份标识）。
     nickname: str = ""
     enabled: bool = True
+    # 独立的主播级自动策略：自动监控、自动录制与暂停状态互不复用。
+    auto_monitor: bool = True
+    auto_record: bool = True
+    monitor_paused: bool = False
     state: RoomState = field(default_factory=RoomState)

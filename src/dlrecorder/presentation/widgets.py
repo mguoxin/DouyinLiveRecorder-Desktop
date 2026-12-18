@@ -6,13 +6,15 @@ from __future__ import annotations
 
 import html
 import logging
+import re
+import time
 from collections import deque
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Optional
 
 import shiboken6
-from PySide6.QtCore import QObject, QPointF, QRectF, QSize, Qt, Signal
+from PySide6.QtCore import QObject, QPointF, QRectF, QSize, Qt, QTimer, Signal
 from PySide6.QtGui import QColor, QFont, QPainter, QPen
 from PySide6.QtWidgets import (
     QAbstractButton,
@@ -57,7 +59,18 @@ from ..domain.models import (
 from ..infrastructure.ffmpeg import probe_ffmpeg
 from ..infrastructure.redaction import RedactingFormatter
 from . import icons
+from .components import (
+    PILL_TONE_ROLE,
+    ConfirmDialog,
+    Spinner,
+    StatusPillDelegate,
+    ThemedDialog as _BaseThemedDialog,
+    repolish,
+    show_message_dialog,
+    tone_colors,
+)
 from .theme import (
+    LAYOUT,
     LIGHT,
     MODE_LABELS,
     MODE_SYSTEM,
@@ -70,7 +83,17 @@ from .theme import (
 logger = logging.getLogger(__name__)
 
 
-COLUMNS = ("ID", "房间号", "主播名称", "直播状态", "最近解析", "监控", "录制")
+COLUMNS = (
+    "ID",
+    "房间号",
+    "主播名称",
+    "直播状态",
+    "最近解析",
+    "监控",
+    "录制",
+    "自动监控",
+    "自动录制",
+)
 
 _ROOM_STATE_LABELS = {
     "LIVE": "直播中",
@@ -107,29 +130,11 @@ def localize_dialog_buttons(box: QDialogButtonBox) -> None:
 
 
 def show_info(parent: Optional[QWidget], title: str, text: str) -> None:
-    box = QMessageBox(parent)
-    box.setIcon(QMessageBox.Icon.Information)
-    box.setWindowTitle(title)
-    box.setText(text)
-    box.setStandardButtons(QMessageBox.StandardButton.Ok)
-    button = box.button(QMessageBox.StandardButton.Ok)
-    if button is not None:
-        button.setText("确定")
-    apply_title_bar(box, app_is_dark())
-    box.exec()
+    show_message_dialog(parent, title, text, tone="info", ok_text="确定")
 
 
 def show_warning(parent: Optional[QWidget], title: str, text: str) -> None:
-    box = QMessageBox(parent)
-    box.setIcon(QMessageBox.Icon.Warning)
-    box.setWindowTitle(title)
-    box.setText(text)
-    box.setStandardButtons(QMessageBox.StandardButton.Ok)
-    button = box.button(QMessageBox.StandardButton.Ok)
-    if button is not None:
-        button.setText("知道了")
-    apply_title_bar(box, app_is_dark())
-    box.exec()
+    show_message_dialog(parent, title, text, tone="warning", ok_text="知道了")
 
 
 def ask_confirm(
@@ -142,30 +147,17 @@ def ask_confirm(
     danger: bool = False,
     informative: str = "",
 ) -> bool:
-    box = QMessageBox(parent)
-    box.setIcon(
-        QMessageBox.Icon.Warning if danger else QMessageBox.Icon.Question
+    dialog = ConfirmDialog(
+        parent,
+        title,
+        text,
+        informative=informative,
+        ok_text=ok_text,
+        cancel_text=cancel_text,
+        danger=danger,
+        tone="danger" if danger else "question",
     )
-    box.setWindowTitle(title)
-    box.setText(text)
-    if informative:
-        box.setInformativeText(informative)
-    box.setStandardButtons(
-        QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No
-    )
-    yes = box.button(QMessageBox.StandardButton.Yes)
-    no = box.button(QMessageBox.StandardButton.No)
-    if yes is not None:
-        yes.setText(ok_text)
-        if danger:
-            yes.setProperty("variant", "danger")
-            yes.style().unpolish(yes)
-            yes.style().polish(yes)
-    if no is not None:
-        no.setText(cancel_text)
-    box.setDefaultButton(QMessageBox.StandardButton.No)
-    apply_title_bar(box, app_is_dark())
-    return box.exec() == QMessageBox.StandardButton.Yes
+    return dialog.exec() == QDialog.DialogCode.Accepted
 
 
 def _prepare_file_dialog(dialog: QFileDialog, accept_text: str) -> QFileDialog:
@@ -232,6 +224,110 @@ _RECORD_STATE_ROLE = int(Qt.ItemDataRole.UserRole) + 11
 _RECORD_ATTEMPT_ROLE = int(Qt.ItemDataRole.UserRole) + 12
 _RECORD_MAX_ATTEMPT_ROLE = int(Qt.ItemDataRole.UserRole) + 13
 _LIVE_STATE_ROLE = int(Qt.ItemDataRole.UserRole) + 14
+_ROOM_NICKNAME_ROLE = int(Qt.ItemDataRole.UserRole) + 15
+_ROOM_RID_ROLE = int(Qt.ItemDataRole.UserRole) + 16
+_RECORD_SOURCE_ROLE = int(Qt.ItemDataRole.UserRole) + 17
+
+
+class _RoomNameDelegate(QStyledItemDelegate):
+    """主播列：圆形首字头像 + 昵称/房间号两级信息，保持原始文本不变。"""
+
+    def __init__(self, parent=None) -> None:
+        super().__init__(parent)
+        self._tokens: ThemeTokens = LIGHT
+
+    def set_theme_tokens(self, tokens: ThemeTokens) -> None:
+        self._tokens = tokens
+
+    def paint(self, painter: QPainter, option, index) -> None:  # type: ignore[override]
+        tokens = self._tokens
+        painter.save()
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
+        rect = option.rect
+        if option.state & QStyle.StateFlag.State_Selected:
+            background = QColor(tokens.selection)
+        elif option.state & QStyle.StateFlag.State_MouseOver:
+            background = QColor(tokens.hover)
+        else:
+            background = QColor(tokens.surface)
+        painter.fillRect(rect, background)
+        painter.setPen(QPen(QColor(tokens.border), 1))
+        painter.drawLine(rect.bottomLeft(), rect.bottomRight())
+
+        name = str(index.data(Qt.ItemDataRole.DisplayRole) or "(未命名)")
+        nickname = str(index.data(_ROOM_NICKNAME_ROLE) or "")
+        rid = str(index.data(_ROOM_RID_ROLE) or "")
+        sub_parts = []
+        if nickname and nickname != name:
+            sub_parts.append(f"@{nickname}")
+        if rid:
+            sub_parts.append(f"房间 {rid}")
+        sub = "  ·  ".join(sub_parts)
+
+        avatar_size = 30.0
+        avatar = QRectF(
+            rect.left() + 12,
+            rect.center().y() - avatar_size / 2,
+            avatar_size,
+            avatar_size,
+        )
+        palette = [
+            tokens.accent,
+            tokens.info,
+            tokens.success,
+            tokens.warning,
+            tokens.chart_5,
+        ]
+        color = QColor(palette[sum(ord(ch) for ch in name) % len(palette)])
+        painter.setPen(Qt.PenStyle.NoPen)
+        soft = QColor(color)
+        soft.setAlpha(46)
+        painter.setBrush(soft)
+        painter.drawEllipse(avatar)
+        painter.setBrush(color)
+        initial = next((ch for ch in name if not ch.isspace()), "?")
+        initial_font = QFont(option.font)
+        initial_font.setPixelSize(13)
+        initial_font.setWeight(QFont.Weight.DemiBold)
+        painter.setFont(initial_font)
+        painter.setPen(QColor(color))
+        painter.drawText(avatar, int(Qt.AlignmentFlag.AlignCenter), initial.upper())
+
+        text_left = rect.left() + 50
+        text_width = max(20, rect.width() - 60)
+        name_font = QFont(option.font)
+        name_font.setPixelSize(13)
+        name_font.setWeight(QFont.Weight.DemiBold)
+        painter.setFont(name_font)
+        name_metrics = painter.fontMetrics()
+        if sub:
+            name_rect = QRectF(text_left, rect.top() + 7, text_width, 20)
+        else:
+            name_rect = QRectF(text_left, rect.top(), text_width, rect.height())
+        elided = name_metrics.elidedText(
+            name, Qt.TextElideMode.ElideRight, int(text_width)
+        )
+        painter.setPen(QColor(tokens.text))
+        painter.drawText(
+            name_rect,
+            int(Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignLeft),
+            elided,
+        )
+        if sub:
+            sub_font = QFont(option.font)
+            sub_font.setPixelSize(11)
+            painter.setFont(sub_font)
+            sub_metrics = painter.fontMetrics()
+            sub_elided = sub_metrics.elidedText(
+                sub, Qt.TextElideMode.ElideRight, int(text_width)
+            )
+            painter.setPen(QColor(tokens.text_muted))
+            painter.drawText(
+                QRectF(text_left, rect.top() + 26, text_width, 18),
+                int(Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignLeft),
+                sub_elided,
+            )
+        painter.restore()
 
 
 class _LiveStateDelegate(QStyledItemDelegate):
@@ -267,9 +363,13 @@ class _LiveStateDelegate(QStyledItemDelegate):
         else:
             label, foreground, soft = "状态未知", tokens.text_secondary, tokens.surface_alt
 
-        metrics = option.fontMetrics
-        width = metrics.horizontalAdvance(label) + 26
-        height = 22
+        font = QFont(option.font)
+        font.setWeight(QFont.Weight.DemiBold)
+        font.setPixelSize(11)
+        painter.setFont(font)
+        metrics = painter.fontMetrics()
+        width = metrics.horizontalAdvance(label) + 36
+        height = 24
         pill = QRectF(
             rect.left() + 10,
             rect.center().y() - height / 2 + 0.5,
@@ -280,10 +380,10 @@ class _LiveStateDelegate(QStyledItemDelegate):
         painter.setBrush(QColor(soft))
         painter.drawRoundedRect(pill, height / 2, height / 2)
         painter.setBrush(QColor(foreground))
-        painter.drawEllipse(QPointF(pill.left() + 10, pill.center().y()), 3.0, 3.0)
+        painter.drawEllipse(QPointF(pill.left() + 11, pill.center().y()), 3.0, 3.0)
         painter.setPen(QColor(foreground))
         painter.drawText(
-            QRectF(pill.left() + 18, pill.top(), pill.width() - 22, pill.height()),
+            QRectF(pill.left() + 19, pill.top(), pill.width() - 23, pill.height()),
             int(Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignLeft),
             label,
         )
@@ -322,21 +422,39 @@ class _StatusPillDelegate(QStyledItemDelegate):
             label = "监控中" if active else "未监控"
             foreground = tokens.success if active else tokens.text_muted
             soft = tokens.success_soft if active else tokens.surface_alt
+        elif self._kind in ("auto_monitor", "auto_record"):
+            label = "已开启" if active else "已关闭"
+            if active:
+                foreground = tokens.accent_fg
+                soft = tokens.accent_soft
+            else:
+                foreground = tokens.text_muted
+                soft = tokens.surface_alt
         else:
             state = index.data(_RECORD_STATE_ROLE)
             if state is None:
                 state = "recording" if active else "idle"
+            source = str(index.data(_RECORD_SOURCE_ROLE) or "")
             if state == "recording":
-                label = "录制中"
-                foreground = tokens.accent_fg
-                soft = tokens.accent_soft
+                if source == "manual":
+                    label = "手动录制"
+                    foreground = tokens.info
+                    soft = tokens.info_soft
+                elif source == "auto":
+                    label = "自动录制"
+                    foreground = tokens.accent_fg
+                    soft = tokens.accent_soft
+                else:
+                    label = "录制中"
+                    foreground = tokens.accent_fg
+                    soft = tokens.accent_soft
             elif state == "reconnecting":
                 attempt = index.data(_RECORD_ATTEMPT_ROLE) or 0
                 max_attempts = index.data(_RECORD_MAX_ATTEMPT_ROLE) or 0
                 label = (
-                    f"重连中 {attempt}/{max_attempts}"
+                    f"续录 {attempt}/{max_attempts}"
                     if attempt and max_attempts
-                    else "重连中"
+                    else "自动续录"
                 )
                 foreground = tokens.warning
                 soft = tokens.warning_soft
@@ -349,9 +467,13 @@ class _StatusPillDelegate(QStyledItemDelegate):
                 foreground = tokens.text_muted
                 soft = tokens.surface_alt
 
-        metrics = option.fontMetrics
-        width = metrics.horizontalAdvance(label) + 26
-        height = 22
+        font = QFont(option.font)
+        font.setWeight(QFont.Weight.DemiBold)
+        font.setPixelSize(11)
+        painter.setFont(font)
+        metrics = painter.fontMetrics()
+        width = metrics.horizontalAdvance(label) + 36
+        height = 24
         pill = QRectF(
             rect.left() + 10,
             rect.center().y() - height / 2 + 0.5,
@@ -363,14 +485,14 @@ class _StatusPillDelegate(QStyledItemDelegate):
         painter.drawRoundedRect(pill, height / 2, height / 2)
         painter.setBrush(QColor(foreground))
         painter.drawEllipse(
-            QPointF(pill.left() + 10, pill.center().y()), 3.0, 3.0
+            QPointF(pill.left() + 11, pill.center().y()), 3.0, 3.0
         )
         painter.setPen(QColor(foreground))
         painter.drawText(
             QRectF(
-                pill.left() + 18,
+                pill.left() + 19,
                 pill.top(),
-                pill.width() - 22,
+                pill.width() - 23,
                 pill.height(),
             ),
             int(Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignLeft),
@@ -393,10 +515,13 @@ class RoomListWidget(QTableWidget):
         self.setShowGrid(False)
         self.setWordWrap(False)
         self.verticalHeader().setVisible(False)
-        self.verticalHeader().setDefaultSectionSize(54)
+        self.verticalHeader().setDefaultSectionSize(56)
         self.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
         self.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
-        self.horizontalHeader().setFixedHeight(38)
+        self.setMouseTracking(True)
+        self.setTextElideMode(Qt.TextElideMode.ElideRight)
+        self.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        self.horizontalHeader().setFixedHeight(LAYOUT.HEADER_HEIGHT)
 
         header = self.horizontalHeader()
         header.setHighlightSections(False)
@@ -406,34 +531,48 @@ class RoomListWidget(QTableWidget):
             Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter
         )
         header.setSectionResizeMode(0, QHeaderView.ResizeMode.Fixed)
-        header.setSectionResizeMode(1, QHeaderView.ResizeMode.Interactive)
+        header.setSectionResizeMode(1, QHeaderView.ResizeMode.Fixed)
         header.setSectionResizeMode(2, QHeaderView.ResizeMode.Stretch)
         header.setSectionResizeMode(3, QHeaderView.ResizeMode.Fixed)
         header.setSectionResizeMode(4, QHeaderView.ResizeMode.Fixed)
         header.setSectionResizeMode(5, QHeaderView.ResizeMode.Fixed)
         header.setSectionResizeMode(6, QHeaderView.ResizeMode.Fixed)
+        header.setSectionResizeMode(7, QHeaderView.ResizeMode.Fixed)
+        header.setSectionResizeMode(8, QHeaderView.ResizeMode.Fixed)
         self.setColumnWidth(0, 0)
-        self.setColumnWidth(1, 148)
-        self.setColumnWidth(3, 84)
-        self.setColumnWidth(4, 92)
-        self.setColumnWidth(5, 92)
-        self.setColumnWidth(6, 116)
+        self.setColumnWidth(1, 96)
+        self.setColumnWidth(3, 78)
+        self.setColumnWidth(4, 80)
+        self.setColumnWidth(5, 68)
+        self.setColumnWidth(6, 90)
+        self.setColumnWidth(7, 74)
+        self.setColumnWidth(8, 74)
         self.hideColumn(0)
 
+        self._name_delegate = _RoomNameDelegate(self)
         self._monitor_delegate = _StatusPillDelegate("monitor", self)
         self._record_delegate = _StatusPillDelegate("record", self)
         self._live_delegate = _LiveStateDelegate(self)
+        self._auto_monitor_delegate = _StatusPillDelegate("auto_monitor", self)
+        self._auto_record_delegate = _StatusPillDelegate("auto_record", self)
+        self.setItemDelegateForColumn(2, self._name_delegate)
         self.setItemDelegateForColumn(3, self._live_delegate)
         self.setItemDelegateForColumn(5, self._monitor_delegate)
         self.setItemDelegateForColumn(6, self._record_delegate)
+        self.setItemDelegateForColumn(7, self._auto_monitor_delegate)
+        self.setItemDelegateForColumn(8, self._auto_record_delegate)
 
         self._tokens: ThemeTokens = LIGHT
         self._room_rows: dict[int, int] = {}  # room_id -> row index
+        self._last_record_results: dict[int, str] = {}
 
     def set_theme_tokens(self, tokens: ThemeTokens) -> None:
         self._tokens = tokens
+        self._name_delegate.set_theme_tokens(tokens)
         self._monitor_delegate.set_theme_tokens(tokens)
         self._record_delegate.set_theme_tokens(tokens)
+        self._auto_monitor_delegate.set_theme_tokens(tokens)
+        self._auto_record_delegate.set_theme_tokens(tokens)
         self._live_delegate.set_theme_tokens(tokens)
         for row in range(self.rowCount()):
             self._style_row(row)
@@ -456,7 +595,16 @@ class RoomListWidget(QTableWidget):
             else:
                 item.setForeground(QColor(tokens.text_secondary))
 
-    def add_room(self, room_id: int, web_rid: str, display_name: str) -> None:
+    def add_room(
+        self,
+        room_id: int,
+        web_rid: str,
+        display_name: str,
+        *,
+        nickname: str = "",
+        auto_monitor: bool = True,
+        auto_record: bool = True,
+    ) -> None:
         if room_id in self._room_rows:
             return
         row = self.rowCount()
@@ -464,22 +612,50 @@ class RoomListWidget(QTableWidget):
         self._room_rows[room_id] = row
         self.setItem(row, 0, QTableWidgetItem(str(room_id)))
         self.setItem(row, 1, QTableWidgetItem(web_rid))
-        self.setItem(row, 2, QTableWidgetItem(display_name or "(未命名)"))
+        name_item = QTableWidgetItem(display_name or "(未命名)")
+        name_item.setData(_ROOM_NICKNAME_ROLE, nickname or "")
+        name_item.setData(_ROOM_RID_ROLE, web_rid or "")
+        name_item.setToolTip(
+            f"{display_name or '(未命名)'}"
+            + (f"\n昵称：{nickname}" if nickname and nickname != display_name else "")
+            + f"\n房间号：{web_rid}"
+        )
+        self.setItem(row, 2, name_item)
         self.setItem(row, 3, QTableWidgetItem("未知"))
         self.setItem(row, 4, QTableWidgetItem("—"))
         self.setItem(row, 5, QTableWidgetItem("否"))
         self.setItem(row, 6, QTableWidgetItem("否"))
+        self.setItem(row, 7, QTableWidgetItem("是" if auto_monitor else "否"))
+        self.setItem(row, 8, QTableWidgetItem("是" if auto_record else "否"))
+        self.item(row, 7).setToolTip("主播级自动监控开关（独立于自动录制）")
+        self.item(row, 8).setToolTip("主播级开播自动录制开关")
         self.item(row, 0).setToolTip("内部房间 ID")
         self.item(row, 1).setToolTip(web_rid)
         self._style_row(row)
 
-    def update_room(self, room_id: int, web_rid: str, display_name: str) -> None:
+    def update_room(
+        self, room_id: int, web_rid: str, display_name: str, *, nickname: str = ""
+    ) -> None:
         row = self._room_rows.get(room_id)
         if row is None:
             return
         self.item(row, 1).setText(web_rid)
         self.item(row, 1).setToolTip(web_rid)
-        self.item(row, 2).setText(display_name or "(未命名)")
+        name_item = self.item(row, 2)
+        name_item.setText(display_name or "(未命名)")
+        if nickname:
+            name_item.setData(_ROOM_NICKNAME_ROLE, nickname)
+        name_item.setData(_ROOM_RID_ROLE, web_rid or "")
+        name_item.setToolTip(
+            f"{display_name or '(未命名)'}"
+            + (
+                f"\n昵称：{name_item.data(_ROOM_NICKNAME_ROLE)}"
+                if name_item.data(_ROOM_NICKNAME_ROLE)
+                and name_item.data(_ROOM_NICKNAME_ROLE) != display_name
+                else ""
+            )
+            + f"\n房间号：{web_rid}"
+        )
         self._style_row(row)
 
     def remove_room(self, room_id: int) -> None:
@@ -502,7 +678,14 @@ class RoomListWidget(QTableWidget):
             _ROOM_STATE_LABELS.get(confirmed_raw, confirmed_raw or "未知")
         )
         confirmed_item.setData(_LIVE_STATE_ROLE, confirmed_raw)
-        confirmed_item.setToolTip(confirmed_raw)
+        last_checked = str(
+            snapshot.get("last_parse_success_at")
+            or snapshot.get("last_state_at")
+            or ""
+        )
+        confirmed_item.setToolTip(
+            confirmed_raw + (f"\n最近检测：{last_checked}" if last_checked else "")
+        )
 
         parse_item = self.item(row, 4)
         if parse_raw == "RISK_CONTROL":
@@ -513,16 +696,65 @@ class RoomListWidget(QTableWidget):
             )
         else:
             parse_item.setText(_PARSE_LABELS.get(parse_raw, parse_raw or "—"))
-            parse_item.setToolTip(parse_raw)
+            parse_item.setToolTip(
+                parse_raw + (f"\n最近检测：{last_checked}" if last_checked else "")
+            )
+
+    def set_auto_monitor(self, room_id: int, enabled: bool) -> None:
+        row = self._room_rows.get(room_id)
+        if row is not None and self.item(row, 7) is not None:
+            text = "是" if enabled else "否"
+            if self.item(row, 7).text() != text:
+                self.item(row, 7).setText(text)
+
+    def set_auto_record(self, room_id: int, enabled: bool) -> None:
+        row = self._room_rows.get(room_id)
+        if row is not None and self.item(row, 8) is not None:
+            text = "是" if enabled else "否"
+            if self.item(row, 8).text() != text:
+                self.item(row, 8).setText(text)
+
+    def auto_monitor(self, room_id: int) -> bool:
+        row = self._room_rows.get(room_id)
+        return bool(
+            row is not None
+            and self.item(row, 7) is not None
+            and self.item(row, 7).text() == "是"
+        )
+
+    def auto_record(self, room_id: int) -> bool:
+        row = self._room_rows.get(room_id)
+        return bool(
+            row is not None
+            and self.item(row, 8) is not None
+            and self.item(row, 8).text() == "是"
+        )
+
+    def set_last_recording_result(self, room_id: int, text: str) -> None:
+        self._last_record_results[room_id] = text
+        row = self._room_rows.get(room_id)
+        if row is None or self.item(row, 6) is None:
+            return
+        base = self.item(row, 6).toolTip()
+        marker = "\n最近录制："
+        if marker in base:
+            base = base.split(marker, 1)[0]
+        self.item(row, 6).setToolTip(base + marker + text)
 
     def set_monitoring(self, room_id: int, monitoring: bool) -> None:
         row = self._room_rows.get(room_id)
-        if row is not None:
-            self.item(row, 5).setText("是" if monitoring else "否")
+        if row is not None and self.item(row, 5) is not None:
+            text = "是" if monitoring else "否"
+            if self.item(row, 5).text() != text:
+                self.item(row, 5).setText(text)
 
-    def set_recording(self, room_id: int, recording: bool) -> None:
+    def set_recording(
+        self, room_id: int, recording: bool, *, source: Optional[str] = None
+    ) -> None:
         self.set_recording_state(
-            room_id, "recording" if recording else "idle"
+            room_id,
+            "recording" if recording else "idle",
+            source="auto" if (recording and source is None) else source,
         )
 
     def set_recording_state(
@@ -532,8 +764,13 @@ class RoomListWidget(QTableWidget):
         *,
         attempt: int = 0,
         max_attempts: int = 0,
+        source: Optional[str] = None,
     ) -> None:
-        """更新录制列：idle / recording / reconnecting / failed。"""
+        """更新录制列：idle / recording / reconnecting / failed。
+
+        ``source`` 区分 ``auto``（自动/规则录制）与 ``manual``（用户手动录制）；
+        仅影响胶囊标签显示，不改变录制引擎逻辑。
+        """
         row = self._room_rows.get(room_id)
         if row is None:
             return
@@ -542,21 +779,45 @@ class RoomListWidget(QTableWidget):
             return
         item.setText("是" if state == "recording" else "否")
         item.setData(_RECORD_STATE_ROLE, state)
+        if source is not None:
+            item.setData(_RECORD_SOURCE_ROLE, source)
+        elif state == "idle":
+            item.setData(_RECORD_SOURCE_ROLE, None)
         item.setData(_RECORD_ATTEMPT_ROLE, attempt if state == "reconnecting" else 0)
         item.setData(
             _RECORD_MAX_ATTEMPT_ROLE, max_attempts if state == "reconnecting" else 0
         )
-        tooltips = {
-            "recording": "正在录制",
-            "reconnecting": (
+        effective_source = item.data(_RECORD_SOURCE_ROLE)
+        if state == "recording":
+            if effective_source == "manual":
+                tip = "正在手动录制（用户主动启动）"
+            elif effective_source == "auto":
+                tip = "正在自动录制（开播自动录制或规则触发）"
+            else:
+                tip = "正在录制"
+        elif state == "reconnecting":
+            tip = (
                 f"录制中断，正在第 {attempt}/{max_attempts} 次自动续录"
                 if attempt and max_attempts
                 else "录制中断，正在自动续录"
-            ),
-            "failed": "录制失败，详情见日志页",
-            "idle": "当前未录制",
-        }
-        item.setToolTip(tooltips.get(state, ""))
+            )
+        elif state == "failed":
+            tip = "录制失败，详情见日志页"
+        else:
+            tip = "当前未录制"
+        last_result = self._last_record_results.get(room_id)
+        if last_result:
+            tip += f"\n最近录制：{last_result}"
+        item.setToolTip(tip)
+
+    def recording_source(self, room_id: int) -> str:
+        row = self._room_rows.get(room_id)
+        if row is None:
+            return ""
+        item = self.item(row, 6)
+        if item is None:
+            return ""
+        return str(item.data(_RECORD_SOURCE_ROLE) or "")
 
     def monitoring(self, room_id: int) -> bool:
         row = self._room_rows.get(room_id)
@@ -598,6 +859,12 @@ class RoomListWidget(QTableWidget):
 # ---------------------------------------------------------------------------
 # 日志
 # ---------------------------------------------------------------------------
+_STRUCTURED_LOG_RE = re.compile(
+    r"^(\d{2}:\d{2}:\d{2})\|(DEBUG|INFO|WARNING|ERROR|CRITICAL)\|([^|]*)\|(.*)$",
+    re.DOTALL,
+)
+
+
 class LogWidget(QPlainTextEdit):
     """日志展示区，限制最大行数并按级别着色，支持按级别过滤与复制错误。"""
 
@@ -605,6 +872,7 @@ class LogWidget(QPlainTextEdit):
 
     def __init__(self, max_blocks: int = 500, parent=None) -> None:
         super().__init__(parent)
+        self.setObjectName("LogView")
         self.setReadOnly(True)
         self.setMaximumBlockCount(max_blocks)
         self.setLineWrapMode(QPlainTextEdit.LineWrapMode.WidgetWidth)
@@ -639,6 +907,17 @@ class LogWidget(QPlainTextEdit):
             return 2
         return 0
 
+    @staticmethod
+    def _parse(message: str, levelno: Optional[int]) -> tuple[str, str, str, str]:
+        """解析结构化日志前缀（时间|级别|来源|内容），兼容纯文本调用。"""
+        match = _STRUCTURED_LOG_RE.match(message)
+        if match:
+            return match.group(1), match.group(2), match.group(3), match.group(4)
+        rank = LogWidget._rank(levelno, message)
+        stamp = time.strftime("%H:%M:%S")
+        label = {3: "ERROR", 2: "WARN", 0: "INFO"}[rank]
+        return stamp, label, "应用", message
+
     def counts(self) -> tuple[int, int, int]:
         return (
             self._level_counts[0],
@@ -647,11 +926,12 @@ class LogWidget(QPlainTextEdit):
         )
 
     def error_text(self) -> str:
-        return "\n".join(
-            message
-            for levelno, message in self._messages
-            if self._rank(levelno, message) >= 3
-        )
+        lines = []
+        for levelno, message in self._messages:
+            if self._rank(levelno, message) >= 3:
+                stamp, label, source, body = self._parse(message, levelno)
+                lines.append(f"{stamp} [{label}] {source} {body}")
+        return "\n".join(lines)
 
     def set_level_filter(self, level: int) -> None:
         self._filter_level = int(level)
@@ -688,10 +968,38 @@ class LogWidget(QPlainTextEdit):
             return self._tokens.warning
         return self._tokens.text_secondary
 
+    def _render_html(self, levelno: Optional[int], message: str) -> str:
+        tokens = self._tokens
+        stamp, label, source, body = self._parse(message, levelno)
+        rank = self._rank(levelno, message)
+        if rank >= 3:
+            level_fg, level_bg = tokens.danger, tokens.danger_soft
+            body_fg = tokens.danger
+        elif rank >= 2:
+            level_fg, level_bg = tokens.warning, tokens.warning_soft
+            body_fg = tokens.text
+        else:
+            level_fg, level_bg = tokens.info, tokens.info_soft
+            body_fg = tokens.text_secondary
+        pad_label = label.ljust(5)
+        source_short = (source or "-")[:18]
+        pad_source = source_short.ljust(18).replace(" ", "&nbsp;")
+        stamp_escaped = html.escape(stamp)
+        label_escaped = html.escape(pad_label).replace(" ", "&nbsp;")
+        body_escaped = html.escape(body)
+        return (
+            f'<span style="color:{tokens.text_muted};">{stamp_escaped}</span>'
+            f'<span style="color:{tokens.border_strong};">&nbsp;│&nbsp;</span>'
+            f'<span style="color:{level_fg}; background-color:{level_bg};">&nbsp;'
+            f"{label_escaped}&nbsp;</span>"
+            f'<span style="color:{tokens.border_strong};">&nbsp;│&nbsp;</span>'
+            f'<span style="color:{tokens.text_muted};">{pad_source}</span>'
+            f'<span style="color:{tokens.border_strong};">&nbsp;│&nbsp;</span>'
+            f'<span style="color:{body_fg};">{body_escaped}</span>'
+        )
+
     def _append_rendered(self, levelno: Optional[int], message: str) -> None:
-        color = self._level_color(levelno, message)
-        escaped = html.escape(message)
-        self.appendHtml(f'<span style="color:{color};">{escaped}</span>')
+        self.appendHtml(self._render_html(levelno, message))
 
     def _rerender(self) -> None:
         self.clear()
@@ -716,7 +1024,10 @@ class QtLogBridge(QObject):  # type: ignore[name-defined]
         # 界面日志与文件/控制台使用同一套脱敏规则，避免 GUI 成为脱敏旁路。
         self._handler.setFormatter(
             RedactingFormatter(
-                "%(message)s", user_home=user_home, data_dir=data_dir
+                "%(asctime)s|%(levelname)s|%(name)s|%(message)s",
+                datefmt="%H:%M:%S",
+                user_home=user_home,
+                data_dir=data_dir,
             )
         )
         logging.getLogger().addHandler(self._handler)
@@ -778,6 +1089,37 @@ def status_label(status: object) -> str:
     return _STATUS_LABELS.get(text, text or "—")
 
 
+_POSTPROCESS_LABELS = {
+    "pending": "正在封装",
+    "processing": "正在封装",
+    "completed": "封装完成",
+    "failed": "封装失败",
+}
+_POSTPROCESS_TONES = {
+    "pending": "accent",
+    "processing": "accent",
+    "completed": "success",
+    "failed": "danger",
+}
+
+
+def postprocess_status_text(record: dict) -> str:
+    """后处理状态文案；录制成功但封装失败时明确区分为“录制已完成，格式封装失败”。"""
+    status = str(record.get("postprocess_status") or "")
+    if not status:
+        return "—"
+    if status == "failed":
+        if str(record.get("status") or "") == "completed":
+            return "录制已完成，格式封装失败"
+        return "格式封装失败"
+    return _POSTPROCESS_LABELS.get(status, status)
+
+
+def postprocess_status_tone(record: dict) -> str:
+    status = str(record.get("postprocess_status") or "")
+    return _POSTPROCESS_TONES.get(status, "neutral")
+
+
 def _format_time(value: object) -> str:
     """数据库存 UTC ISO 时间，界面按本机时区展示。"""
     text = str(value or "").strip()
@@ -821,16 +1163,110 @@ def _end_time_with_duration(record: dict) -> str:
     duration = _format_duration(record.get("started_at"), record.get("ended_at"))
     if duration == "—":
         return ended
-    return f"{ended}（{duration}）"
+    return f"{ended} · {duration.replace(' ', '')}"
+
+
+def _format_time_compact(value: object) -> str:
+    """历史主表紧凑时间（月-日 时:分:秒），完整年份见单元格提示。"""
+    full = _format_time(value)
+    if full == "—":
+        return full
+    if len(full) >= 19 and full[4] == "-" and full[7] == "-":
+        return full[5:]
+    return full
+
+
+def _history_file_name(path: object) -> str:
+    text = str(path or "").strip()
+    if not text:
+        return "—"
+    return Path(text).name or text
 
 
 def populate_history_table(table: QTableWidget, recordings: list[dict]) -> None:
-    """填充只读历史表格（列顺序与测试契约一致）。"""
+    """填充只读历史表格。
+
+    9 列为主界面新布局（增加时长、文件名、自动封装，便于区分原始/封装文件）；
+    7/8 列为兼容旧历史弹窗/测试契约保留。
+    """
     table.setRowCount(len(recordings))
+    modern_layout = table.columnCount() >= 9
+    status_tone_map = {
+        "completed": "success",
+        "failed": "danger",
+        "interrupted": "warning",
+        "recording": "accent",
+        "reconnecting": "warning",
+    }
     for row, record in enumerate(recordings):
         display_name = record.get("display_name_snapshot") or ""
         web_rid = record.get("web_rid_snapshot") or ""
-        room_text = f"{display_name} ({web_rid})" if display_name else web_rid
+        room_text = display_name or web_rid
+        status_tone = status_tone_map.get(str(record.get("status", "")), "neutral")
+        if modern_layout:
+            source_path = str(record.get("file_path") or "")
+            output_path = str(record.get("postprocess_output_path") or "")
+            error = str(record.get("postprocess_error") or "").strip()
+            values = (
+                str(record.get("id", "")),
+                room_text,
+                _format_time_compact(record.get("started_at")),
+                _format_time_compact(record.get("ended_at")),
+                _format_duration(record.get("started_at"), record.get("ended_at")),
+                status_label(record.get("status", "")),
+                _format_size(record.get("file_size")),
+                _history_file_name(source_path),
+                postprocess_status_text(record),
+            )
+            for column, value in enumerate(values):
+                item = QTableWidgetItem(value)
+                item.setToolTip(value)
+                if column == 0:
+                    item.setToolTip(f"录制记录 #{record.get('id', '')}")
+                elif column == 1:
+                    item.setToolTip(
+                        f"{display_name} · 房间号 {web_rid}"
+                        if display_name and web_rid
+                        else (display_name or web_rid or "—")
+                    )
+                elif column == 2:
+                    item.setToolTip(_format_time(record.get("started_at")))
+                elif column == 3:
+                    item.setToolTip(_format_time(record.get("ended_at")))
+                elif column == 4:
+                    duration = _format_duration(
+                        record.get("started_at"), record.get("ended_at")
+                    )
+                    item.setToolTip(f"录制时长：{duration}")
+                elif column == 5:
+                    item.setData(PILL_TONE_ROLE, status_tone)
+                elif column == 6:
+                    item.setToolTip(f"{(record.get('file_size') or 0)} 字节")
+                elif column == 7:
+                    item.setData(Qt.ItemDataRole.UserRole, source_path)
+                    if source_path:
+                        missing = (
+                            "（文件当前不存在）"
+                            if not Path(source_path).is_file()
+                            else ""
+                        )
+                        item.setToolTip(f"原始录制文件：{source_path}{missing}")
+                    else:
+                        item.setToolTip("缺少原始文件路径")
+                elif column == 8:
+                    item.setData(PILL_TONE_ROLE, postprocess_status_tone(record))
+                    tip = value
+                    if source_path:
+                        tip += f"\n原始文件：{source_path}"
+                    if output_path:
+                        tip += f"\n封装文件：{output_path}"
+                    if error:
+                        tip += f"\n失败原因：{error}"
+                    item.setToolTip(tip)
+                table.setItem(row, column, item)
+            continue
+
+        has_postprocess_column = table.columnCount() >= 8
         values = (
             str(record.get("id", "")),
             room_text,
@@ -840,9 +1276,27 @@ def populate_history_table(table: QTableWidget, recordings: list[dict]) -> None:
             _format_size(record.get("file_size")),
             str(record.get("file_path") or ""),
         )
+        if has_postprocess_column:
+            values = values + (postprocess_status_text(record),)
         for column, value in enumerate(values):
             item = QTableWidgetItem(value)
             item.setToolTip(value)
+            if column == 1 and web_rid:
+                item.setToolTip(
+                    f"{display_name} · 房间号 {web_rid}" if display_name else web_rid
+                )
+            if column == 4:
+                item.setData(PILL_TONE_ROLE, status_tone)
+            if column == 7 and has_postprocess_column:
+                item.setData(PILL_TONE_ROLE, postprocess_status_tone(record))
+                error = str(record.get("postprocess_error") or "").strip()
+                output = str(record.get("postprocess_output_path") or "").strip()
+                tip = value
+                if error:
+                    tip += f"\n错误: {error}"
+                if output:
+                    tip += f"\n输出文件: {output}"
+                item.setToolTip(tip)
             table.setItem(row, column, item)
 
 
@@ -853,25 +1307,71 @@ def style_history_table(table: QTableWidget) -> None:
     table.setAlternatingRowColors(False)
     table.setShowGrid(False)
     table.setWordWrap(False)
+    table.setMouseTracking(True)
+    table.setTextElideMode(Qt.TextElideMode.ElideRight)
+    table.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
     table.verticalHeader().setVisible(False)
-    table.verticalHeader().setDefaultSectionSize(40)
+    table.verticalHeader().setDefaultSectionSize(LAYOUT.ROW_HEIGHT)
     header = table.horizontalHeader()
     header.setHighlightSections(False)
     header.setSectionsClickable(False)
+    header.setFixedHeight(LAYOUT.HEADER_HEIGHT)
+    header.setMinimumSectionSize(36)
     header.setDefaultAlignment(
         Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter
     )
-    header.setSectionResizeMode(QHeaderView.ResizeMode.ResizeToContents)
-    header.setStretchLastSection(True)
+    header.setStretchLastSection(False)
+    if table.columnCount() == 7:
+        header.setSectionResizeMode(0, QHeaderView.ResizeMode.Fixed)
+        header.setSectionResizeMode(1, QHeaderView.ResizeMode.Stretch)
+        header.setSectionResizeMode(2, QHeaderView.ResizeMode.Fixed)
+        header.setSectionResizeMode(3, QHeaderView.ResizeMode.Fixed)
+        header.setSectionResizeMode(4, QHeaderView.ResizeMode.Fixed)
+        header.setSectionResizeMode(5, QHeaderView.ResizeMode.Fixed)
+        header.setSectionResizeMode(6, QHeaderView.ResizeMode.Stretch)
+        table.setColumnWidth(0, 0)
+        table.setColumnWidth(2, 146)
+        table.setColumnWidth(3, 236)
+        table.setColumnWidth(4, 88)
+        table.setColumnWidth(5, 86)
+    elif table.columnCount() == 8:
+        header.setSectionResizeMode(0, QHeaderView.ResizeMode.Fixed)
+        header.setSectionResizeMode(1, QHeaderView.ResizeMode.Stretch)
+        header.setSectionResizeMode(2, QHeaderView.ResizeMode.Fixed)
+        header.setSectionResizeMode(3, QHeaderView.ResizeMode.Fixed)
+        header.setSectionResizeMode(4, QHeaderView.ResizeMode.Fixed)
+        header.setSectionResizeMode(5, QHeaderView.ResizeMode.Fixed)
+        header.setSectionResizeMode(6, QHeaderView.ResizeMode.Stretch)
+        header.setSectionResizeMode(7, QHeaderView.ResizeMode.Fixed)
+        table.setColumnWidth(0, 0)
+        table.setColumnWidth(2, 132)
+        table.setColumnWidth(3, 196)
+        table.setColumnWidth(4, 76)
+        table.setColumnWidth(5, 80)
+        table.setColumnWidth(7, 210)
+    elif table.columnCount() == 9:
+        widths = {
+            0: 0,
+            1: 108,
+            2: 120,
+            3: 120,
+            4: 94,
+            5: 74,
+            6: 84,
+            7: 245,
+            8: 186,
+        }
+        for column in range(9):
+            header.setSectionResizeMode(column, QHeaderView.ResizeMode.Fixed)
+            table.setColumnWidth(column, widths[column])
+    else:
+        header.setSectionResizeMode(QHeaderView.ResizeMode.Interactive)
+        header.setStretchLastSection(True)
     table.setColumnHidden(0, True)
 
 
-class ThemedDialog(QDialog):
-    """显示时同步原生标题栏深浅色，避免深色主题下出现白色标题栏。"""
-
-    def showEvent(self, event) -> None:  # noqa: N802 - Qt 命名
-        super().showEvent(event)
-        apply_title_bar(self, app_is_dark())
+class ThemedDialog(_BaseThemedDialog):
+    """显示时同步原生标题栏深浅色并淡入的对话框基类。"""
 
 
 class RecordingHistoryDialog(ThemedDialog):
@@ -882,7 +1382,16 @@ class RecordingHistoryDialog(ThemedDialog):
         self.setWindowTitle("录制历史")
         self.resize(980, 480)
 
-        headers = ("ID", "房间", "开始时间", "结束时间", "状态", "大小", "文件")
+        headers = (
+            "ID",
+            "房间",
+            "开始时间",
+            "结束时间",
+            "状态",
+            "大小",
+            "文件",
+            "后处理",
+        )
         self.table = QTableWidget(len(recordings), len(headers))
         self.table.setHorizontalHeaderLabels(headers)
         style_history_table(self.table)
@@ -905,6 +1414,79 @@ class RecordingHistoryDialog(ThemedDialog):
         layout.addWidget(buttons)
 
 
+class PostProcessDetailDialog(ThemedDialog):
+    """展示单条录制记录的后处理详情与历次尝试记录。"""
+
+    def __init__(
+        self,
+        record: dict,
+        jobs: list[dict],
+        parent=None,
+    ) -> None:
+        super().__init__(parent)
+        self.setWindowTitle("封装详情")
+        self.resize(760, 560)
+
+        status = str(record.get("status") or "")
+        summary = QLabel(
+            f"录制状态：{status_label(status)}\n"
+            f"后处理状态：{postprocess_status_text(record)}\n"
+            f"原始文件：{record.get('file_path') or '—'}\n"
+            f"输出文件：{record.get('postprocess_output_path') or '—'}"
+        )
+        summary.setObjectName("Secondary")
+        summary.setWordWrap(True)
+        summary.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
+
+        detail = QPlainTextEdit()
+        detail.setReadOnly(True)
+        detail.setPlainText(self._format_jobs(jobs))
+
+        buttons = QDialogButtonBox(QDialogButtonBox.StandardButton.Close)
+        localize_dialog_buttons(buttons)
+        buttons.rejected.connect(self.accept)
+
+        card = QFrame()
+        card.setObjectName("Card")
+        card_layout = QVBoxLayout(card)
+        card_layout.setContentsMargins(1, 1, 1, 1)
+        card_layout.addWidget(detail)
+
+        layout = QVBoxLayout(self)
+        layout.setContentsMargins(16, 16, 16, 16)
+        layout.setSpacing(12)
+        layout.addWidget(summary)
+        layout.addWidget(card, 1)
+        layout.addWidget(buttons)
+
+    @staticmethod
+    def _format_jobs(jobs: list[dict]) -> str:
+        if not jobs:
+            return "尚未执行过后处理封装。"
+        blocks: list[str] = []
+        for job in jobs:
+            lines = [
+                f"第 {job.get('attempt_no') or '?'} 次 · 状态 {job.get('status') or '—'}"
+                f" · 触发 {job.get('trigger') or '—'}",
+                f"  源文件：{job.get('source_path') or '—'}",
+                f"  输出文件：{job.get('output_path') or '—'}",
+                f"  失败产物：{job.get('artifact_path') or '—'}",
+                f"  容器：{job.get('container') or '—'}"
+                f" · 退出码：{job.get('exit_code') if job.get('exit_code') is not None else '—'}"
+                f" · 大小：{job.get('output_size') if job.get('output_size') is not None else '—'}",
+                f"  开始：{job.get('started_at') or '—'}"
+                f" · 结束：{job.get('finished_at') or '—'}",
+                f"  错误：{job.get('error') or '无'}",
+                f"  日志：{job.get('log_path') or '—'}",
+            ]
+            stderr = str(job.get("stderr") or "").strip()
+            if stderr:
+                lines.append("  完整输出（节选）：")
+                lines.extend("    " + line for line in stderr.splitlines()[-20:])
+            blocks.append("\n".join(lines))
+        return "\n\n".join(blocks)
+
+
 # ---------------------------------------------------------------------------
 # 房间编辑 / 添加
 # ---------------------------------------------------------------------------
@@ -916,11 +1498,12 @@ class AddRoomDialog(ThemedDialog):
     昵称、身份标识、直播状态与建议操作，并由用户确认添加。
     """
 
-    def __init__(self, parent=None, resolver=None) -> None:
+    def __init__(self, parent=None, resolver=None, existing_checker=None) -> None:
         super().__init__(parent)
         self.setWindowTitle("添加主播 / 直播间")
-        self.setMinimumWidth(600)
+        self.setMinimumWidth(660)
         self._resolver = resolver
+        self._existing_checker = existing_checker
         self._result = None
         self._result_input = ""
         self._candidates: list = []
@@ -929,12 +1512,16 @@ class AddRoomDialog(ThemedDialog):
         self._thread = None
         self._timer = None
         self._poll_box: dict = {}
+        self._auto_resolve_timer = QTimer(self)
+        self._auto_resolve_timer.setSingleShot(True)
+        self._auto_resolve_timer.setInterval(480)
+        self._auto_resolve_timer.timeout.connect(self._maybe_auto_resolve)
 
         header = QHBoxLayout()
         header.setSpacing(12)
         logo = QLabel()
-        logo.setPixmap(icons.logo_pixmap(38))
-        logo.setFixedSize(38, 38)
+        logo.setPixmap(icons.logo_pixmap(44))
+        logo.setFixedSize(44, 44)
         header.addWidget(logo)
         header_text = QVBoxLayout()
         header_text.setSpacing(2)
@@ -1040,6 +1627,11 @@ class AddRoomDialog(ThemedDialog):
         layout.addWidget(buttons)
 
         self.web_rid_edit.textChanged.connect(self._on_text_changed)
+        self.web_rid_edit.returnPressed.connect(self._on_primary)
+        self.name_edit.returnPressed.connect(self._on_primary)
+        if self.ok_button is not None:
+            self.ok_button.setDefault(True)
+            self.ok_button.setAutoDefault(True)
         self._update_type_hint("")
         self.web_rid_edit.setFocus()
 
@@ -1059,9 +1651,39 @@ class AddRoomDialog(ThemedDialog):
         return raw, self.name_edit.text()
 
     # -- 本地提示 ---------------------------------------------------------
+    @staticmethod
+    def _looks_auto_resolvable(text: str) -> bool:
+        """仅对完整抖音链接/分享文案自动触发识别，避免输入抖音号时联网骚扰。"""
+        value = (text or "").strip().lower()
+        if not value:
+            return False
+        has_link = "http://" in value or "https://" in value
+        if not has_link:
+            return False
+        return (
+            "douyin.com" in value
+            or "iesdouyin.com" in value
+            or "复制此链接" in value
+            or "打开douyin" in value
+        )
+
+    def _maybe_auto_resolve(self) -> None:
+        if self._running or self._resolver is None:
+            return
+        text = self.web_rid_edit.text().strip()
+        if not text or self._result_input == text:
+            return
+        if self._result is not None and self._result_input == text:
+            return
+        if self._looks_auto_resolvable(text):
+            self._on_primary()
+
     def _on_text_changed(self, text: str) -> None:
         self._reset_result()
         self._update_type_hint(text)
+        self._auto_resolve_timer.stop()
+        if self._resolver is not None and self._looks_auto_resolvable(text):
+            self._auto_resolve_timer.start()
 
     def _reset_result(self) -> None:
         self._result = None
@@ -1125,6 +1747,8 @@ class AddRoomDialog(ThemedDialog):
         if self._result is not None and self._result_input == text:
             candidate = self.selected_candidate
             if candidate is not None and candidate.is_addable:
+                if self._duplicate_message(candidate):
+                    return
                 self.accept()
             return
         if not text:
@@ -1143,8 +1767,13 @@ class AddRoomDialog(ThemedDialog):
             except ValueError as e:
                 self._show_error(str(e))
                 return
+            duplicate = self._duplicate_message_for_identity(text)
+            if duplicate:
+                self._show_error(duplicate)
+                return
             self.accept()
             return
+        self._auto_resolve_timer.stop()
         self._start_resolve(text)
 
     def _start_resolve(self, text: str) -> None:
@@ -1311,6 +1940,7 @@ class AddRoomDialog(ThemedDialog):
                 "推荐操作：添加并监控。未开播时会持续监控，开播后按现有自动录制配置处理；"
                 "添加后可在主播列表中随时停止或删除。"
             )
+        self._apply_duplicate_guard()
 
     def _on_candidate_changed(self, _index: int) -> None:
         self._render_candidate()
@@ -1338,6 +1968,60 @@ class AddRoomDialog(ThemedDialog):
                 self.result_hint.setText(
                     "纯数字房间号未能通过真实接口确认，不会直接添加；请改用直播间链接。"
                 )
+        self._apply_duplicate_guard()
+
+    def _duplicate_message(self, candidate) -> str:
+        """添加前检查是否已在监控列表；不改变解析器兼容性。"""
+        if self._existing_checker is None or candidate is None:
+            return ""
+        try:
+            return str(
+                self._existing_checker(
+                    getattr(candidate, "web_rid", ""),
+                    getattr(candidate, "sec_uid", ""),
+                )
+                or ""
+            )
+        except Exception:  # noqa: BLE001 - 查重失败不阻断正常添加
+            logger.debug("添加主播前置查重失败", exc_info=True)
+            return ""
+
+    def _duplicate_message_for_identity(self, text: str) -> str:
+        if self._existing_checker is None:
+            return ""
+        raw = (text or "").strip()
+        if not raw:
+            return ""
+        try:
+            return str(self._existing_checker(raw, "") or "")
+        except Exception:  # noqa: BLE001
+            return ""
+
+    def _apply_duplicate_guard(self) -> None:
+        candidate = self.selected_candidate
+        if candidate is None or not candidate.is_addable or self._result is None:
+            return
+        from ..douyin.entry_resolver import STATUS_ERROR, STATUS_LIMITED
+
+        if self._result.status in (STATUS_ERROR, STATUS_LIMITED):
+            return
+        duplicate = self._duplicate_message(candidate)
+        if duplicate:
+            if self.ok_button is not None:
+                self.ok_button.setEnabled(False)
+                self.ok_button.setText("已在监控列表")
+            self.result_hint.setText(
+                f"{duplicate}。该主播已在监控列表中，不会重复添加；"
+                "可在主播管理中查看、编辑或查看其监控策略。"
+            )
+            self.result_hint.setObjectName("WarningLabel")
+            repolish(self.result_hint)
+        else:
+            if self.ok_button is not None and self.ok_button.text() == "已在监控列表":
+                self.ok_button.setText("添加并监控")
+                self.ok_button.setEnabled(True)
+            self.result_hint.setObjectName("Muted")
+            repolish(self.result_hint)
 
     def _render_candidate(self) -> None:
         from ..douyin.entry_resolver import kind_label
@@ -1407,6 +2091,7 @@ class ResolveResultDialog(ThemedDialog):
             form.addRow(key, val)
 
         banner = None
+        self._banner_icon: Optional[QLabel] = None
         if profile.missing_fields:
             banner = QFrame()
             banner.setObjectName("DialogBanner")
@@ -1414,7 +2099,7 @@ class ResolveResultDialog(ThemedDialog):
             banner_layout = QHBoxLayout(banner)
             banner_layout.setContentsMargins(10, 8, 10, 8)
             icon = QLabel()
-            icon.setPixmap(icons.pixmap("warning", "#F0B429", 15))
+            self._banner_icon = icon
             banner_layout.addWidget(icon)
             text = QLabel(
                 "未取得：" + "、".join(profile.missing_fields)
@@ -1449,6 +2134,16 @@ class ResolveResultDialog(ThemedDialog):
             layout.addWidget(banner)
         layout.addSpacing(6)
         layout.addWidget(buttons)
+
+    def showEvent(self, event) -> None:  # noqa: N802 - Qt 命名
+        if self._banner_icon is not None:
+            from .theme import DARK, LIGHT, app_is_dark
+
+            tokens = DARK if app_is_dark() else LIGHT
+            self._banner_icon.setPixmap(
+                icons.pixmap("warning", tokens.warning, 15)
+            )
+        super().showEvent(event)
 
 
 class RoomEditDialog(ThemedDialog):
@@ -1524,7 +2219,7 @@ class ToggleSwitch(QAbstractButton):
 
     def sizeHint(self) -> QSize:  # type: ignore[override]
         metrics = self.fontMetrics()
-        return QSize(40 + 8 + metrics.horizontalAdvance(self.text()) + 2, 26)
+        return QSize(44 + 8 + metrics.horizontalAdvance(self.text()) + 2, 28)
 
     def paintEvent(self, _event) -> None:  # type: ignore[override]
         painter = QPainter(self)
@@ -1532,31 +2227,42 @@ class ToggleSwitch(QAbstractButton):
         tokens = self._tokens
         checked = self.isChecked()
         enabled = self.isEnabled()
+        hovered = self.underMouse()
 
-        track = QRectF(1.0, 5.0, 34.0, 16.0)
+        track = QRectF(1.0, 4.0, 38.0, 20.0)
         if not enabled:
             track_color = QColor(tokens.surface_alt)
             knob_color = QColor(tokens.text_muted)
             text_color = QColor(tokens.text_muted)
         elif checked:
-            track_color = QColor(tokens.accent)
+            track_color = QColor(tokens.accent_hover if hovered else tokens.accent)
             knob_color = QColor("#FFFFFF")
             text_color = QColor(tokens.text)
         else:
-            track_color = QColor(tokens.border_strong)
+            track_color = QColor(
+                tokens.text_muted if hovered else tokens.border_strong
+            )
             knob_color = QColor(tokens.surface)
             text_color = QColor(tokens.text_secondary)
 
+        if self.hasFocus():
+            painter.setPen(QPen(QColor(tokens.accent), 1.4))
+            painter.setBrush(Qt.BrushStyle.NoBrush)
+            painter.drawRoundedRect(track.adjusted(-2.0, -2.0, 2.0, 2.0), 12.0, 12.0)
+
         painter.setPen(Qt.PenStyle.NoPen)
         painter.setBrush(track_color)
-        painter.drawRoundedRect(track, 8.0, 8.0)
-        knob_x = 26.0 if checked else 10.0
+        painter.drawRoundedRect(track, 10.0, 10.0)
+        knob_x = 29.0 if checked else 11.0
         painter.setBrush(knob_color)
-        painter.drawEllipse(QPointF(knob_x, 13.0), 6.0, 6.0)
+        painter.drawEllipse(QPointF(knob_x, 14.0), 8.0, 8.0)
 
+        font = self.font()
+        font.setPixelSize(12)
+        painter.setFont(font)
         painter.setPen(text_color)
         painter.drawText(
-            QRectF(44.0, 0.0, self.width() - 44.0, self.height()),
+            QRectF(47.0, 0.0, self.width() - 47.0, self.height()),
             int(Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignLeft),
             self.text(),
         )
@@ -1582,18 +2288,27 @@ class SettingsPanel(QWidget):
         self.result_settings: Optional[AppSettings] = None
         self.theme_buttons: dict[str, QPushButton] = {}
         self.theme_note: Optional[QLabel] = None
+        self.section_cards: dict[str, QFrame] = {}
 
         outer = QVBoxLayout(self)
         outer.setContentsMargins(0, 0, 0, 0)
         outer.setSpacing(14)
 
         if theme_manager is not None:
-            outer.addWidget(self._build_appearance_card())
-        outer.addWidget(self._build_recording_card(current))
-        outer.addWidget(self._build_storage_card(current))
-        outer.addWidget(self._build_archive_card(current))
-        outer.addWidget(self._build_account_card(current))
-        outer.addWidget(self._build_environment_card())
+            appearance = self._build_appearance_card()
+            self.section_cards["appearance"] = appearance
+            outer.addWidget(appearance)
+        self._outer = outer
+        self.section_cards["recording"] = self._build_recording_card(current)
+        outer.addWidget(self.section_cards["recording"])
+        self.section_cards["storage"] = self._build_storage_card(current)
+        outer.addWidget(self.section_cards["storage"])
+        self.section_cards["archive"] = self._build_archive_card(current)
+        outer.addWidget(self.section_cards["archive"])
+        self.section_cards["account"] = self._build_account_card(current)
+        outer.addWidget(self.section_cards["account"])
+        self.section_cards["environment"] = self._build_environment_card()
+        outer.addWidget(self.section_cards["environment"])
 
         self.error_label = QLabel("")
         self.error_label.setObjectName("ErrorLabel")
@@ -1609,6 +2324,14 @@ class SettingsPanel(QWidget):
         self.btn_import_cookie.clicked.connect(self._on_import_cookie)
         self.btn_clear_cookie.clicked.connect(self._on_clear_cookie)
         self.chk_show_cookie.toggled.connect(self._on_toggle_cookie_visible)
+
+    def take_sections(self) -> dict[str, QFrame]:
+        """设置页需要分栏导航时，将各卡片移交页面重新布局。"""
+        sections = dict(self.section_cards)
+        for card in sections.values():
+            self._outer.removeWidget(card)
+            card.setParent(None)
+        return sections
 
     # ---------- 卡片构建 ----------
     def _card(self, title: str, description: str = "") -> tuple[QFrame, QVBoxLayout]:
@@ -1659,8 +2382,17 @@ class SettingsPanel(QWidget):
         self._refresh_theme_note()
         return card
 
+    @staticmethod
+    def _sub_title(text: str) -> QLabel:
+        label = QLabel(text)
+        label.setProperty("SubSectionTitle", True)
+        return label
+
     def _build_recording_card(self, current: AppSettings) -> QFrame:
-        card, layout = self._card("录制", "修改对之后启动的监控与录制生效。")
+        card, layout = self._card(
+            "录制与监控",
+            "统一管理 FFmpeg、录制质量、监控间隔与录制后处理；修改对之后启动的任务生效。",
+        )
         form = QFormLayout()
         form.setSpacing(9)
         form.setFieldGrowthPolicy(QFormLayout.FieldGrowthPolicy.AllNonFixedFieldsGrow)
@@ -1692,16 +2424,47 @@ class SettingsPanel(QWidget):
         self.interval_spin.lineEdit().setTextMargins(8, 0, 8, 0)
         self.interval_spin.setValue(int(round(current.monitor_interval_s)))
 
+        self.chk_auto_monitor_default = QCheckBox(
+            "新添加主播默认自动监控（独立于自动录制）"
+        )
+        self.chk_auto_monitor_default.setChecked(current.auto_monitor_default)
+
+        self.chk_postprocess_enabled = QCheckBox(
+            "录制完成后自动无损封装（保留原始文件）"
+        )
+        self.chk_postprocess_enabled.setChecked(current.postprocess_enabled)
+
+        self.chk_keep_source = QCheckBox(
+            "始终保留原始录制文件（禁止归档或后处理自动删除）"
+        )
+        self.chk_keep_source.setChecked(current.keep_source)
+
+        form.addRow(self._sub_title("FFmpeg 与录制质量"))
         form.addRow("FFmpeg 可执行文件", ffmpeg_row)
         form.addRow("", self.ffmpeg_status)
         form.addRow("录制清晰度", self.quality_combo)
+        form.addRow(self._sub_title("监控行为"))
         form.addRow("监控间隔", self.interval_spin)
+        form.addRow("默认监控", self.chk_auto_monitor_default)
+        form.addRow(self._sub_title("录制后处理与文件安全"))
+        form.addRow("自动封装", self.chk_postprocess_enabled)
+        form.addRow("原始文件", self.chk_keep_source)
         layout.addLayout(form)
+
+        postprocess_hint = QLabel(
+            "使用 FFmpeg 流复制转封装为 MP4/MKV，不重新编码；"
+            "封装失败不会改变录制完成状态。全局默认仅作用于新添加的主播，"
+            "单个主播的监控/自动录制策略可在主播管理中单独调整并优先生效。"
+        )
+        postprocess_hint.setObjectName("Muted")
+        postprocess_hint.setWordWrap(True)
+        layout.addWidget(postprocess_hint)
         return card
 
     def _build_storage_card(self, current: AppSettings) -> QFrame:
         card, layout = self._card(
-            "存储", "录制目录与磁盘保护阈值；程序不会自动删除任何录制文件。"
+            "存储位置与磁盘保护",
+            "录制目录与磁盘保护阈值；程序不会因磁盘空间不足而静默丢弃原始文件。",
         )
         form = QFormLayout()
         form.setSpacing(9)
@@ -1818,14 +2581,18 @@ class SettingsPanel(QWidget):
         return card
 
     def _build_environment_card(self) -> QFrame:
+        from .. import __version__
+
         card, layout = self._card(
-            "运行环境",
-            "数据目录与网络代理来自启动环境；修改后需重启程序才会生效。",
+            "运行环境与版本信息",
+            "程序版本、数据目录与网络代理；环境项来自启动配置，修改后需重启程序才会生效。",
         )
         form = QFormLayout()
         form.setSpacing(9)
         form.setFieldGrowthPolicy(QFormLayout.FieldGrowthPolicy.AllNonFixedFieldsGrow)
 
+        self.version_label = QLabel(f"v{__version__} · Windows 桌面版")
+        self.version_label.setObjectName("Secondary")
         self.data_dir_label = QLabel(self._service.data_dir_description())
         self.data_dir_label.setWordWrap(True)
         self.data_dir_label.setObjectName("Secondary")
@@ -1833,13 +2600,15 @@ class SettingsPanel(QWidget):
         self.proxy_status_label.setWordWrap(True)
         self.proxy_status_label.setObjectName("Secondary")
 
+        form.addRow("程序版本", self.version_label)
         form.addRow("数据目录", self.data_dir_label)
         form.addRow("网络代理", self.proxy_status_label)
         layout.addLayout(form)
 
         hint = QLabel(
+            "诊断信息：可在「诊断与数据安全」导出诊断报告，或在「运行日志」查看错误与警告。"
             "代理仅支持环境变量 HTTP_PROXY / HTTPS_PROXY / NO_PROXY；"
-            "不支持系统代理。源码运行如需固定数据目录，请设置 DLR_DATA_DIR。"
+            "源码运行如需固定数据目录，请设置 DLR_DATA_DIR。"
         )
         hint.setObjectName("Muted")
         hint.setWordWrap(True)
@@ -1980,6 +2749,9 @@ class SettingsPanel(QWidget):
             archive_folder_template=self.archive_folder_edit.text(),
             archive_name_template=self.archive_name_edit.text(),
             archive_delete_source=self.chk_archive_delete_source.isChecked(),
+            postprocess_enabled=self.chk_postprocess_enabled.isChecked(),
+            auto_monitor_default=self.chk_auto_monitor_default.isChecked(),
+            keep_source=self.chk_keep_source.isChecked(),
         )
         try:
             saved = self._service.save(candidate)
@@ -2094,50 +2866,69 @@ class EmptyState(QWidget):
         action_text: str = "",
         action_icon: str = "add",
         icon_name: str = "empty-room",
+        compact: bool = False,
         parent=None,
     ) -> None:
         super().__init__(parent)
         self._icon_name = icon_name
         self._action_text = action_text
         self._action_icon = action_icon
+        self._compact = compact
         self._tokens: ThemeTokens = LIGHT
 
         layout = QVBoxLayout(self)
-        layout.setContentsMargins(32, 48, 32, 48)
-        layout.setSpacing(10)
-        layout.addStretch(1)
+        if compact:
+            layout.setContentsMargins(18, 20, 18, 20)
+        else:
+            layout.setContentsMargins(32, 44, 32, 44)
+        layout.setSpacing(6 if compact else 8)
+        if not compact:
+            layout.addStretch(1)
 
+        self.icon_box = QFrame()
+        self.icon_box.setObjectName("EmptyIcon")
+        icon_size = 46 if compact else 64
+        self.icon_box.setFixedSize(icon_size, icon_size)
+        icon_layout = QHBoxLayout(self.icon_box)
+        icon_layout.setContentsMargins(0, 0, 0, 0)
         self.icon_label = QLabel()
         self.icon_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        layout.addWidget(self.icon_label)
+        icon_layout.addWidget(self.icon_label)
+        layout.addWidget(self.icon_box, 0, Qt.AlignmentFlag.AlignHCenter)
+        layout.addSpacing(4 if compact else 6)
 
         self.title_label = QLabel(title)
         self.title_label.setObjectName("EmptyTitle")
         self.title_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        layout.addWidget(self.title_label)
+        layout.addWidget(self.title_label, 0, Qt.AlignmentFlag.AlignHCenter)
 
         self.text_label = QLabel(text)
         self.text_label.setObjectName("EmptyText")
         self.text_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
         self.text_label.setWordWrap(True)
-        layout.addWidget(self.text_label)
+        self.text_label.setMaximumWidth(460)
+        layout.addWidget(self.text_label, 0, Qt.AlignmentFlag.AlignHCenter)
 
         self.action_button = QPushButton(action_text)
         self.action_button.setProperty("variant", "primary")
         self.action_button.setCursor(Qt.CursorShape.PointingHandCursor)
         self.action_button.clicked.connect(self.action_requested.emit)
         self.action_button.setVisible(bool(action_text))
+        self.action_button.setMinimumHeight(32 if compact else 36)
+        layout.addSpacing(4 if compact else 6)
         button_row = QHBoxLayout()
         button_row.addStretch(1)
         button_row.addWidget(self.action_button)
         button_row.addStretch(1)
         layout.addLayout(button_row)
-        layout.addStretch(1)
+        if not compact:
+            layout.addStretch(1)
 
         self.set_theme_tokens(LIGHT)
 
     def set_theme_tokens(self, tokens: ThemeTokens) -> None:
         self._tokens = tokens
-        self.icon_label.setPixmap(icons.pixmap(self._icon_name, tokens.text_muted, 44))
+        size = 22 if self._compact else 28
+        self.icon_label.setPixmap(icons.pixmap(self._icon_name, tokens.accent_fg, size))
         if self._action_text:
             self.action_button.setIcon(icons.icon(self._action_icon, "#FFFFFF", 16))

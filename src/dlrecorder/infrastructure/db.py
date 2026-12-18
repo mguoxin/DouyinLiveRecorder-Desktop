@@ -133,6 +133,10 @@ class Database:
             row = cur.execute("SELECT MAX(version) AS v FROM schema_version").fetchone()
             current = row["v"] if row and row["v"] is not None else 0
             if current >= SCHEMA_VERSION:
+                # 后处理任务表与主播偏好表为纯增量附加表，不改变既有 Schema，
+                # 无需提升 SCHEMA_VERSION；旧库打开时自动补齐并回填兼容默认值。
+                self._create_postprocess_jobs(cur)
+                self._create_room_preferences(cur)
                 return
 
             tables = {
@@ -146,6 +150,8 @@ class Database:
                 self._initialize_latest(conn)
             else:
                 self._migrate(cur, current, SCHEMA_VERSION)
+            self._create_postprocess_jobs(cur)
+            self._create_room_preferences(cur)
 
     def _initialize_latest(self, conn: sqlite3.Connection) -> None:
         """全新数据库直接建立最新 Schema，不创建空数据库迁移备份。"""
@@ -179,6 +185,8 @@ class Database:
             self._create_recordings(cur, "recordings")
             self._create_archive_jobs(cur)
             self._create_v4_tables(cur)
+            self._create_postprocess_jobs(cur)
+            self._create_room_preferences(cur)
             self._create_v3_indexes(cur)
             self._create_v4_indexes(cur)
             self._set_schema_version(cur)
@@ -297,6 +305,90 @@ class Database:
             )
             """
         )
+
+    @staticmethod
+    def _create_postprocess_jobs(cur: sqlite3.Cursor) -> None:
+        """创建录制后处理（无损转封装）任务表。
+
+        每次重试新增一行，保留历次执行的错误与结果；不修改 recordings 表，
+        录制状态与后处理状态相互独立。
+        """
+        cur.execute(
+            """
+            CREATE TABLE IF NOT EXISTS postprocess_jobs (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                recording_id INTEGER NOT NULL
+                    REFERENCES recordings(id) ON DELETE CASCADE,
+                attempt_no INTEGER NOT NULL DEFAULT 1,
+                source_path TEXT NOT NULL,
+                output_path TEXT,
+                artifact_path TEXT,
+                container TEXT,
+                status TEXT NOT NULL
+                    CHECK(status IN ('pending', 'processing', 'completed', 'failed')),
+                trigger TEXT NOT NULL DEFAULT 'auto',
+                exit_code INTEGER,
+                command TEXT,
+                error TEXT,
+                stderr TEXT,
+                log_path TEXT,
+                source_size INTEGER,
+                output_size INTEGER,
+                source_duration_s REAL,
+                output_duration_s REAL,
+                video_codec TEXT,
+                audio_codec TEXT,
+                started_at TEXT,
+                finished_at TEXT,
+                created_at TEXT NOT NULL,
+                updated_at TEXT NOT NULL
+            )
+            """
+        )
+        cur.execute(
+            "CREATE INDEX IF NOT EXISTS idx_postprocess_jobs_status "
+            "ON postprocess_jobs(status)"
+        )
+        cur.execute(
+            "CREATE INDEX IF NOT EXISTS idx_postprocess_jobs_recording "
+            "ON postprocess_jobs(recording_id)"
+        )
+
+    @staticmethod
+    def _create_room_preferences(cur: sqlite3.Cursor) -> None:
+        """创建主播级偏好表并兼容回填旧主播。
+
+        不修改 rooms 表结构、不提升 SCHEMA_VERSION：
+        - 旧主播按 rooms.enabled 继承自动监控默认值（已停用房间不会被误开启）；
+        - 自动录制与暂停状态初始为开启 / 未暂停；
+        - ``INSERT OR IGNORE`` 保留用户已有偏好，不覆盖个性化设置。
+        """
+        cur.execute(
+            """
+            CREATE TABLE IF NOT EXISTS room_preferences (
+                room_id INTEGER PRIMARY KEY
+                    REFERENCES rooms(id) ON DELETE CASCADE,
+                auto_monitor INTEGER NOT NULL DEFAULT 1
+                    CHECK(auto_monitor IN (0, 1)),
+                auto_record INTEGER NOT NULL DEFAULT 1
+                    CHECK(auto_record IN (0, 1)),
+                monitor_paused INTEGER NOT NULL DEFAULT 0
+                    CHECK(monitor_paused IN (0, 1)),
+                created_at TEXT NOT NULL,
+                updated_at TEXT NOT NULL
+            )
+            """
+        )
+        now = _now_iso()
+        cur.execute(
+            "INSERT OR IGNORE INTO room_preferences("
+            "room_id, auto_monitor, auto_record, monitor_paused, "
+            "created_at, updated_at"
+            ") SELECT id, enabled, 1, 0, ?, ? FROM rooms",
+            (now, now),
+        )
+        if cur.rowcount and cur.rowcount > 0:
+            logger.info("主播偏好兼容回填完成: %s 位已有主播", cur.rowcount)
 
     @staticmethod
     def _create_v3_indexes(cur: sqlite3.Cursor) -> None:
@@ -1342,7 +1434,14 @@ class Database:
                 " VALUES (?, ?, ?, ?, 1, ?, ?)",
                 (web_rid, display_name, anchor_id, nickname, now, now),
             )
-            return int(cur.lastrowid)
+            room_id = int(cur.lastrowid)
+            cur.execute(
+                "INSERT OR IGNORE INTO room_preferences("
+                "room_id, auto_monitor, auto_record, monitor_paused, "
+                "created_at, updated_at) VALUES (?, 1, 1, 0, ?, ?)",
+                (room_id, now, now),
+            )
+            return room_id
 
     def delete_room(self, room_id: int) -> None:
         with self._lock:
@@ -1391,47 +1490,124 @@ class Database:
             if cur.rowcount != 1:
                 raise KeyError(f"房间不存在: {room_id}")
 
+    @staticmethod
+    def _room_from_row(r: sqlite3.Row) -> Room:
+        keys = set(r.keys())
+        return Room(
+            id=r["id"],
+            web_rid=r["web_rid"],
+            display_name=r["display_name"],
+            anchor_id=r["anchor_id"],
+            nickname=r["nickname"],
+            enabled=bool(r["enabled"]),
+            auto_monitor=bool(
+                r["auto_monitor"]
+                if "auto_monitor" in keys and r["auto_monitor"] is not None
+                else r["enabled"]
+            ),
+            auto_record=bool(
+                r["auto_record"]
+                if "auto_record" in keys and r["auto_record"] is not None
+                else 1
+            ),
+            monitor_paused=bool(
+                r["monitor_paused"]
+                if "monitor_paused" in keys and r["monitor_paused"] is not None
+                else 0
+            ),
+            state=RoomState(),
+        )
+
     def list_rooms(self) -> list[Room]:
         with self._lock:
             cur = self._get_conn().cursor()
             rows = cur.execute(
-                "SELECT id, web_rid, display_name, anchor_id, nickname, enabled"
-                " FROM rooms ORDER BY id"
+                "SELECT r.id, r.web_rid, r.display_name, r.anchor_id, r.nickname,"
+                " r.enabled, p.auto_monitor AS auto_monitor,"
+                " p.auto_record AS auto_record,"
+                " p.monitor_paused AS monitor_paused"
+                " FROM rooms r LEFT JOIN room_preferences p ON p.room_id = r.id"
+                " ORDER BY r.id"
             ).fetchall()
-        rooms: list[Room] = []
-        for r in rows:
-            rooms.append(
-                Room(
-                    id=r["id"],
-                    web_rid=r["web_rid"],
-                    display_name=r["display_name"],
-                    anchor_id=r["anchor_id"],
-                    nickname=r["nickname"],
-                    enabled=bool(r["enabled"]),
-                    state=RoomState(),
-                )
-            )
-        return rooms
+        return [self._room_from_row(r) for r in rows]
 
     def get_room(self, room_id: int) -> Optional[Room]:
         with self._lock:
             cur = self._get_conn().cursor()
             row = cur.execute(
-                "SELECT id, web_rid, display_name, anchor_id, nickname, enabled"
-                " FROM rooms WHERE id=?",
+                "SELECT r.id, r.web_rid, r.display_name, r.anchor_id, r.nickname,"
+                " r.enabled, p.auto_monitor AS auto_monitor,"
+                " p.auto_record AS auto_record,"
+                " p.monitor_paused AS monitor_paused"
+                " FROM rooms r LEFT JOIN room_preferences p ON p.room_id = r.id"
+                " WHERE r.id=?",
                 (room_id,),
             ).fetchone()
         if row is None:
             return None
-        return Room(
-            id=row["id"],
-            web_rid=row["web_rid"],
-            display_name=row["display_name"],
-            anchor_id=row["anchor_id"],
-            nickname=row["nickname"],
-            enabled=bool(row["enabled"]),
-            state=RoomState(),
-        )
+        return self._room_from_row(row)
+
+    # ---------- 主播偏好（自动监控 / 自动录制 / 暂停） ----------
+    def get_room_preference(self, room_id: int) -> dict:
+        with self._lock:
+            row = self._get_conn().execute(
+                "SELECT * FROM room_preferences WHERE room_id=?", (room_id,)
+            ).fetchone()
+        if row is not None:
+            return dict(row)
+        room = self.get_room(room_id)
+        return {
+            "room_id": room_id,
+            "auto_monitor": 1 if (room is None or room.auto_monitor) else 0,
+            "auto_record": 1 if (room is None or room.auto_record) else 0,
+            "monitor_paused": 1 if (room is not None and room.monitor_paused) else 0,
+        }
+
+    def set_room_preference(
+        self,
+        room_id: int,
+        *,
+        auto_monitor: Optional[bool] = None,
+        auto_record: Optional[bool] = None,
+        monitor_paused: Optional[bool] = None,
+    ) -> dict:
+        now = _now_iso()
+        updates: list[str] = []
+        params: list[Any] = []
+        if auto_monitor is not None:
+            updates.append("auto_monitor=?")
+            params.append(1 if auto_monitor else 0)
+        if auto_record is not None:
+            updates.append("auto_record=?")
+            params.append(1 if auto_record else 0)
+        if monitor_paused is not None:
+            updates.append("monitor_paused=?")
+            params.append(1 if monitor_paused else 0)
+        with self._lock:
+            conn = self._get_conn()
+            cur = conn.cursor()
+            cur.execute(
+                "INSERT OR IGNORE INTO room_preferences("
+                "room_id, auto_monitor, auto_record, monitor_paused,"
+                " created_at, updated_at) VALUES (?, 1, 1, 0, ?, ?)",
+                (room_id, now, now),
+            )
+            if updates:
+                updates.append("updated_at=?")
+                params.extend([now, room_id])
+                cur.execute(
+                    f"UPDATE room_preferences SET {', '.join(updates)}"
+                    " WHERE room_id=?",
+                    params,
+                )
+        return self.get_room_preference(room_id)
+
+    def list_room_preferences(self) -> dict[int, dict]:
+        with self._lock:
+            rows = self._get_conn().execute(
+                "SELECT * FROM room_preferences"
+            ).fetchall()
+        return {int(row["room_id"]): dict(row) for row in rows}
 
     # ---------- monitor_sessions ----------
     def start_session(self, room_id: int) -> int:
@@ -2394,3 +2570,174 @@ class Database:
                 params,
             ).fetchall()
         return [dict(row) for row in rows]
+
+    # ---------- 后处理任务（postprocess_jobs） ----------
+    _POSTPROCESS_UPDATABLE = frozenset(
+        {
+            "source_path",
+            "output_path",
+            "artifact_path",
+            "container",
+            "trigger",
+            "exit_code",
+            "command",
+            "error",
+            "stderr",
+            "log_path",
+            "source_size",
+            "output_size",
+            "source_duration_s",
+            "output_duration_s",
+            "video_codec",
+            "audio_codec",
+            "started_at",
+            "finished_at",
+        }
+    )
+
+    def create_postprocess_job(
+        self,
+        recording_id: int,
+        source_path: str,
+        *,
+        trigger: str = "auto",
+        status: str = "pending",
+    ) -> int:
+        """创建一次后处理尝试；每次重试新增记录，历史失败记录保留。"""
+        now = _now_iso()
+        with self._lock:
+            conn = self._get_conn()
+            cur = conn.cursor()
+            row = cur.execute(
+                "SELECT COALESCE(MAX(attempt_no), 0) AS n FROM postprocess_jobs "
+                "WHERE recording_id=?",
+                (recording_id,),
+            ).fetchone()
+            attempt_no = int(row["n"] or 0) + 1
+            cur.execute(
+                "INSERT INTO postprocess_jobs("
+                "recording_id, attempt_no, source_path, status, trigger, "
+                "created_at, updated_at"
+                ") VALUES (?, ?, ?, ?, ?, ?, ?)",
+                (recording_id, attempt_no, source_path, status, trigger, now, now),
+            )
+            return int(cur.lastrowid)
+
+    def update_postprocess_job(self, job_id: int, status: str, **fields: Any) -> bool:
+        invalid = set(fields) - self._POSTPROCESS_UPDATABLE
+        if invalid:
+            raise ValueError(f"不支持的后处理字段: {', '.join(sorted(invalid))}")
+        updates = ["status=?", "updated_at=?"]
+        params: list[Any] = [status, _now_iso()]
+        for key, value in fields.items():
+            updates.append(f"{key}=?")
+            params.append(value)
+        params.append(job_id)
+        with self._lock:
+            cur = self._get_conn().cursor()
+            cur.execute(
+                f"UPDATE postprocess_jobs SET {', '.join(updates)} WHERE id=?",
+                params,
+            )
+            return cur.rowcount == 1
+
+    def get_postprocess_job(self, job_id: int) -> Optional[dict]:
+        with self._lock:
+            row = self._get_conn().execute(
+                "SELECT * FROM postprocess_jobs WHERE id=?", (job_id,)
+            ).fetchone()
+        return dict(row) if row is not None else None
+
+    def get_latest_postprocess_job(self, recording_id: int) -> Optional[dict]:
+        with self._lock:
+            row = self._get_conn().execute(
+                "SELECT * FROM postprocess_jobs WHERE recording_id=? "
+                "ORDER BY id DESC LIMIT 1",
+                (recording_id,),
+            ).fetchone()
+        return dict(row) if row is not None else None
+
+    def list_postprocess_jobs(
+        self,
+        recording_id: Optional[int] = None,
+        statuses: Optional[Sequence[str]] = None,
+        limit: int = 500,
+    ) -> list[dict]:
+        """按过滤条件返回后处理任务（最新优先）。"""
+        clauses: list[str] = []
+        params: list[Any] = []
+        if recording_id is not None:
+            clauses.append("recording_id=?")
+            params.append(int(recording_id))
+        if statuses:
+            values = tuple(str(status) for status in statuses)
+            placeholders = ", ".join("?" for _ in values)
+            clauses.append(f"status IN ({placeholders})")
+            params.extend(values)
+        where = f" WHERE {' AND '.join(clauses)}" if clauses else ""
+        params.append(max(1, int(limit)))
+        with self._lock:
+            rows = self._get_conn().execute(
+                f"SELECT * FROM postprocess_jobs{where} ORDER BY id DESC LIMIT ?",
+                params,
+            ).fetchall()
+        return [dict(row) for row in rows]
+
+    def list_latest_postprocess_jobs(self, limit: int = 100) -> list[dict]:
+        """返回每条录制记录最新的后处理任务，附带录制快照字段。"""
+        params: list[Any] = [max(1, int(limit))]
+        with self._lock:
+            rows = self._get_conn().execute(
+                "SELECT j.*, r.status AS recording_status, "
+                "r.display_name_snapshot AS display_name_snapshot, "
+                "r.web_rid_snapshot AS web_rid_snapshot, "
+                "r.file_path AS recording_file_path "
+                "FROM postprocess_jobs j JOIN recordings r ON r.id = j.recording_id "
+                "WHERE j.id IN ("
+                "SELECT MAX(id) FROM postprocess_jobs GROUP BY recording_id"
+                ") ORDER BY j.id DESC LIMIT ?",
+                params,
+            ).fetchall()
+        return [dict(row) for row in rows]
+
+    def attach_postprocess_to_recordings(self, records: list[dict]) -> list[dict]:
+        """把每条录制记录的最新后处理状态合并进只读字典，不修改数据库。"""
+        if not records:
+            return records
+        ids = [int(record["id"]) for record in records if record.get("id") is not None]
+        if not ids:
+            return records
+        placeholders = ", ".join("?" for _ in ids)
+        with self._lock:
+            rows = self._get_conn().execute(
+                f"SELECT * FROM postprocess_jobs WHERE id IN ("
+                f"SELECT MAX(id) FROM postprocess_jobs WHERE recording_id IN ({placeholders}) "
+                "GROUP BY recording_id)",
+                ids,
+            ).fetchall()
+        latest = {int(row["recording_id"]): dict(row) for row in rows}
+        for record in records:
+            job = latest.get(int(record.get("id") or 0))
+            if job is None:
+                continue
+            record["postprocess_status"] = job.get("status")
+            record["postprocess_error"] = job.get("error")
+            record["postprocess_output_path"] = job.get("output_path")
+            record["postprocess_artifact_path"] = job.get("artifact_path")
+            record["postprocess_container"] = job.get("container")
+            record["postprocess_job_id"] = job.get("id")
+            record["postprocess_attempt_no"] = job.get("attempt_no")
+            record["postprocess_log_path"] = job.get("log_path")
+        return records
+
+    def reset_processing_postprocess_jobs(self) -> int:
+        """启动恢复：把上次异常退出遗留的 processing 任务重置为 pending。"""
+        now = _now_iso()
+        with self._lock:
+            cur = self._get_conn().cursor()
+            cur.execute(
+                "UPDATE postprocess_jobs SET status='pending', updated_at=? "
+                "WHERE status='processing'",
+                (now,),
+            )
+            return int(cur.rowcount or 0)

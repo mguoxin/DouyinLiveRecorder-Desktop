@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import logging
 import os
+import shutil
 import sys
 import threading
 import time
@@ -31,6 +32,7 @@ from PySide6.QtWidgets import (
 from .. import __version__
 from ..application.media_probe_service import MediaProbeService
 from ..application.monitor_service import MonitorService
+from ..application.postprocess_service import PostProcessService
 from ..application.recording_library_service import RecordingLibraryService
 from ..application.recording_service import RecordingService
 from ..application.settings_service import AppSettings, SettingsService
@@ -48,6 +50,9 @@ from .automation_page import AutomationPage
 from .library_page import LibraryPage
 from .stats_page import StatsPage
 from .notification_center import NotificationCenter
+from .components import Toast
+from .motion import fade_in
+from .overview_page import OverviewPage
 from .pages import (
     HistoryPage,
     LogsPage,
@@ -56,11 +61,12 @@ from .pages import (
     Sidebar,
     TasksPage,
 )
-from .theme import ThemeManager
+from .theme import LAYOUT, ThemeManager
 from .tray import TrayController
 from .window_trace import trace as trace_window
 from .widgets import (
     AddRoomDialog,
+    PostProcessDetailDialog,
     QtLogBridge,
     ResolveResultDialog,
     RoomEditDialog,
@@ -73,17 +79,19 @@ from .widgets import (
 
 logger = logging.getLogger(__name__)
 
-PAGE_ROOMS = 0
-PAGE_TASKS = 1
-PAGE_HISTORY = 2
-PAGE_LIBRARY = 3
-PAGE_AUTOMATION = 4
-PAGE_STATS = 5
-PAGE_LOGS = 6
-PAGE_SETTINGS = 7
+PAGE_OVERVIEW = 0
+PAGE_ROOMS = 1
+PAGE_TASKS = 2
+PAGE_HISTORY = 3
+PAGE_LIBRARY = 4
+PAGE_AUTOMATION = 5
+PAGE_STATS = 6
+PAGE_LOGS = 7
+PAGE_SETTINGS = 8
 
 PAGE_TITLES = (
-    "主播监控",
+    "总览",
+    "主播管理",
     "录制任务",
     "录制历史",
     "录制库",
@@ -123,6 +131,7 @@ class MainWindow(QMainWindow):
         theme_manager: Optional[ThemeManager] = None,
         log_dir: Optional[Path] = None,
         media_service: Optional[MediaProbeService] = None,
+        postprocess_service: Optional[PostProcessService] = None,
     ) -> None:
         super().__init__()
         self._service = service
@@ -131,6 +140,7 @@ class MainWindow(QMainWindow):
         self._settings_service = settings_service
         self._database = database
         self._media_service = media_service
+        self._postprocess = postprocess_service
         self._on_settings_applied = on_settings_applied
         self._log_dir = log_dir
         self._closing = False
@@ -142,6 +152,7 @@ class MainWindow(QMainWindow):
         self._diagnostics_running = False
         self._closing_overlay: Optional[QFrame] = None
         self._room_resolve_running = False
+        self._manual_recording_rooms: set[int] = set()
         self._room_resolve_thread: Optional[threading.Thread] = None
         self._room_resolve_result: dict = {}
         self._room_resolve_context: dict = {}
@@ -190,6 +201,10 @@ class MainWindow(QMainWindow):
         self._apply_theme()
         self._refresh_summary()
         self._refresh_tasks()
+        self._refresh_overview()
+        self.sidebar.set_current(PAGE_OVERVIEW)
+        if screen is not None and screen.availableGeometry().width() < 900:
+            self.sidebar.set_collapsed(True, animate=False)
 
         self._tasks_timer = QTimer(self)
         self._tasks_timer.setInterval(1000)
@@ -218,15 +233,15 @@ class MainWindow(QMainWindow):
 
         topbar = QFrame()
         topbar.setObjectName("Topbar")
-        topbar.setFixedHeight(58)
+        topbar.setFixedHeight(LAYOUT.TOPBAR_HEIGHT)
         top_layout = QHBoxLayout(topbar)
-        top_layout.setContentsMargins(26, 0, 20, 0)
+        top_layout.setContentsMargins(22, 0, 18, 0)
         top_layout.setSpacing(9)
-        self.crumb_root = QLabel("抖音直播录制")
+        self.crumb_root = QLabel("工作台")
         self.crumb_root.setObjectName("BreadcrumbRoot")
         self.crumb_slash = QLabel("/")
         self.crumb_slash.setObjectName("BreadcrumbSlash")
-        self.crumb_current = QLabel(PAGE_TITLES[0])
+        self.crumb_current = QLabel(PAGE_TITLES[PAGE_OVERVIEW])
         self.crumb_current.setObjectName("BreadcrumbCurrent")
         top_layout.addWidget(self.crumb_root)
         top_layout.addWidget(self.crumb_slash)
@@ -261,6 +276,7 @@ class MainWindow(QMainWindow):
             Qt.ScrollBarPolicy.ScrollBarAsNeeded
         )
         self.page_scroll.setWidget(self.pages)
+        self.overview_page = OverviewPage()
         self.rooms_page = RoomsPage(self._auto_record)
         if self._recording is not None:
             self.rooms_page.set_metrics_provider(self._recording.metrics_snapshot)
@@ -294,6 +310,7 @@ class MainWindow(QMainWindow):
             label.setObjectName("Muted")
             placeholder_layout.addWidget(label)
             placeholder_layout.addStretch(1)
+        self.pages.addWidget(self.overview_page)
         self.pages.addWidget(self.rooms_page)
         self.pages.addWidget(self.tasks_page)
         self.pages.addWidget(self.history_page)
@@ -367,10 +384,15 @@ class MainWindow(QMainWindow):
         self.summary_label = QLabel("")
         self.summary_label.setObjectName("Muted")
         self.statusBar().addPermanentWidget(self.summary_label)
+        self._toast = Toast(self)
+        self._toast.hide()
 
     def _connect_signals(self) -> None:
         self.sidebar.page_selected.connect(self._navigate)
         self.sidebar.theme_mode_requested.connect(self._on_theme_mode_requested)
+        self.overview_page.add_room_requested.connect(self._on_add_room)
+        self.overview_page.open_dir_requested.connect(self._on_open_recordings_dir)
+        self.overview_page.navigate_requested.connect(self._navigate)
         self.rooms_page.add_requested.connect(self._on_add_room)
         self.rooms_page.edit_requested.connect(self._on_edit_room)
         self.rooms_page.remove_requested.connect(self._on_remove_room)
@@ -379,6 +401,12 @@ class MainWindow(QMainWindow):
         self.rooms_page.open_dir_requested.connect(self._on_open_recordings_dir)
         self.rooms_page.auto_record_changed.connect(self._on_auto_record_toggled)
         self.rooms_page.selection_changed.connect(self._update_room_actions)
+        self.rooms_page.room_auto_monitor_toggle_requested.connect(
+            self._on_toggle_room_auto_monitor
+        )
+        self.rooms_page.room_auto_record_toggle_requested.connect(
+            self._on_toggle_room_auto_record
+        )
 
         self.tasks_page.refresh_requested.connect(self._refresh_tasks)
         self.tasks_page.open_dir_requested.connect(self._on_open_recordings_dir)
@@ -388,6 +416,23 @@ class MainWindow(QMainWindow):
         self.history_page.open_dir_requested.connect(self._on_open_recordings_dir)
         self.history_page.open_file_requested.connect(self._open_file)
         self.history_page.open_folder_requested.connect(self._open_file_folder)
+        self.history_page.postprocess_detail_requested.connect(
+            self._on_postprocess_detail_requested
+        )
+        self.history_page.postprocess_retry_requested.connect(
+            self._on_postprocess_retry_requested
+        )
+        self.tasks_page.open_file_requested.connect(self._open_file)
+        self.tasks_page.postprocess_detail_requested.connect(
+            self._on_postprocess_detail_requested
+        )
+        self.tasks_page.postprocess_retry_requested.connect(
+            self._on_postprocess_retry_requested
+        )
+        if self._postprocess is not None:
+            self._postprocess.postprocess_updated.connect(
+                self._on_postprocess_updated
+            )
 
         self.logs_page.open_dir_requested.connect(self._on_open_log_dir)
 
@@ -411,6 +456,7 @@ class MainWindow(QMainWindow):
         svc.task_error.connect(self._on_task_error)
         svc.task_stopped.connect(self._on_task_stopped)
         self._log_bridge.log_emitted.connect(self.log_widget.append_log)
+        self._log_bridge.log_emitted.connect(self.overview_page.record_activity)
 
         rec = self._recording
         rec.recording_started.connect(self._on_recording_started)
@@ -429,7 +475,12 @@ class MainWindow(QMainWindow):
         for room in self._service.get_rooms():
             if room.id is not None:
                 self.room_list.add_room(
-                    room.id, room.web_rid, room.display_name or room.nickname
+                    room.id,
+                    room.web_rid,
+                    room.display_name or room.nickname,
+                    nickname=room.nickname or "",
+                    auto_monitor=bool(room.auto_monitor and not room.monitor_paused),
+                    auto_record=bool(room.auto_record),
                 )
                 self.room_list.set_monitoring(
                     room.id, self._service.is_monitoring(room.id)
@@ -452,6 +503,7 @@ class MainWindow(QMainWindow):
             if app is not None:
                 app.setQuitOnLastWindowClosed(True)
             self.sidebar.set_tray_note("系统托盘不可用")
+            self._refresh_summary()
             return
         if tray.available:
             self._tray = tray
@@ -465,6 +517,7 @@ class MainWindow(QMainWindow):
             self._tray.stop_all_requested.connect(self._stop_all_monitoring)
             self._tray.set_auto_record(self.chk_auto_record.isChecked())
             self.sidebar.set_tray_note("最小化后在托盘运行")
+            self._refresh_summary()
         else:
             self._tray = None
             if app is not None:
@@ -505,7 +558,11 @@ class MainWindow(QMainWindow):
         self.pages.setCurrentIndex(index)
         if 0 <= index < len(PAGE_TITLES):
             self.crumb_current.setText(PAGE_TITLES[index])
-        if index == PAGE_TASKS:
+        if self.isVisible():
+            fade_in(self.pages.currentWidget(), 160)
+        if index == PAGE_OVERVIEW:
+            self._refresh_overview()
+        elif index == PAGE_TASKS:
             self._refresh_tasks()
         elif index == PAGE_HISTORY:
             self._refresh_history()
@@ -531,6 +588,13 @@ class MainWindow(QMainWindow):
         self._navigate(index)
         self._refresh_summary()
         self.status_label.setText("已刷新当前页面")
+        self._show_toast("已刷新当前页面", "info")
+
+    def _show_toast(self, text: str, tone: str = "success") -> None:
+        if getattr(self, "_toast", None) is None:
+            return
+        self._toast.set_theme_tokens(self._theme.tokens)
+        self._toast.show_message(text, tone)
 
     # ------------------------------------------------------------------
     # 房间操作
@@ -539,13 +603,26 @@ class MainWindow(QMainWindow):
         if self._room_resolve_running:
             return
         # 统一入口：13 种抖音入口共用同一输入框，识别在对话框后台线程执行。
-        dialog = AddRoomDialog(self, resolver=self._service.resolve_entry)
+        dialog = AddRoomDialog(
+            self,
+            resolver=self._service.resolve_entry,
+            existing_checker=self._add_room_duplicate_check,
+        )
         if dialog.exec() != AddRoomDialog.DialogCode.Accepted:
             return
         candidate = dialog.selected_candidate
         if candidate is None:
             return
         self._apply_entry_candidate(candidate, dialog.name_edit.text())
+
+    def _add_room_duplicate_check(self, web_rid: str, sec_uid: str) -> str:
+        """供添加对话框在确认前实时提示重复主播，最终仍由 _apply_entry_candidate 拦截。"""
+        duplicate = self._service.find_duplicate(web_rid or "", sec_uid or "")
+        if duplicate is None:
+            return ""
+        room = self._service.get_room(int(duplicate))
+        name = (room.display_name or room.web_rid) if room is not None else str(duplicate)
+        return f"已存在相同主播“{name}”（房间 ID {duplicate}）"
 
     def _apply_entry_candidate(self, candidate, display_name: str) -> None:
         """把识别结果接入现有监控列表；重复主播/直播间在此拦截。"""
@@ -591,6 +668,7 @@ class MainWindow(QMainWindow):
         self.status_label.setText(
             f"已添加直播间 {room_id}：{detail}（已加入长期监控列表）"
         )
+        self._start_auto_monitor_for_new_room(room_id)
         self._navigate(PAGE_ROOMS)
         self._refresh_summary()
 
@@ -623,7 +701,25 @@ class MainWindow(QMainWindow):
         if profile.missing_fields:
             detail += f"（未取得：{', '.join(profile.missing_fields)}）"
         self.status_label.setText(f"已添加直播间 {room_id}：{detail}")
+        self._start_auto_monitor_for_new_room(room_id)
         self._navigate(PAGE_ROOMS)
+        self._refresh_summary()
+
+    def _start_auto_monitor_for_new_room(self, room_id: int) -> None:
+        """所有主播添加入口统一调用：按主播偏好自动进入监控队列。"""
+        room = self._service.get_room(room_id)
+        if room is None or not room.auto_monitor or room.monitor_paused:
+            return
+        try:
+            self._service.start_monitor(room_id, persist=False)
+            logger.info("新增主播已自动进入监控 room_id=%s", room_id)
+        except Exception as e:  # noqa: BLE001 - 自动监控失败不能阻断添加成功
+            logger.exception("新增主播自动监控启动失败 room_id=%s", room_id)
+            self.status_label.setText(f"直播间 {room_id} 已添加，但监控启动失败: {e}")
+            return
+        QTimer.singleShot(
+            120, lambda rid=room_id: self._sync_room_monitor_ui(rid)
+        )
         self._refresh_summary()
 
     def _on_edit_room(self) -> None:
@@ -773,6 +869,7 @@ class MainWindow(QMainWindow):
             return
         if self._recording.is_recording(room_id):
             self._recording.stop_recording(room_id)
+        self._manual_recording_rooms.discard(room_id)
         self._service.remove_room(room_id)
         self._refresh_summary()
 
@@ -807,9 +904,12 @@ class MainWindow(QMainWindow):
                 "尚未解析到直播流地址。请先开始监控并等待解析成功。",
             )
             return
+        # 仅用于界面区分“手动录制/自动录制”胶囊，不改变录制引擎行为。
+        self._manual_recording_rooms.add(room_id)
         try:
             self._recording.start_recording(room_id, stream_url)
         except (RuntimeError, ValueError, OSError) as e:
+            self._manual_recording_rooms.discard(room_id)
             show_warning(self, "无法开始录制", str(e))
             return
         self._update_room_actions()
@@ -823,6 +923,7 @@ class MainWindow(QMainWindow):
         if not self._recording.is_recording(room_id):
             show_info(self, "提示", "该直播间当前未在录制。")
             return
+        self._manual_recording_rooms.discard(room_id)
         self.recording_stop_requested.emit(room_id)
         self._recording.stop_recording(room_id)
         self._update_room_actions()
@@ -842,6 +943,7 @@ class MainWindow(QMainWindow):
         # 以后台实际状态为准，避免 Session 创建失败时界面仍显示“监控中”。
         self.room_list.set_monitoring(room_id, monitoring)
         if monitoring:
+            self.room_list.set_auto_monitor(room_id, True)
             self.status_label.setText(f"监控中: 直播间 {room_id}")
         else:
             self.status_label.setText(
@@ -857,6 +959,7 @@ class MainWindow(QMainWindow):
             return
         self._service.stop_monitor(room_id)
         self.room_list.set_monitoring(room_id, False)
+        self.room_list.set_auto_monitor(room_id, False)
         self.status_label.setText(f"直播间 {room_id} 已停止监控")
         self._update_room_actions()
         self._refresh_summary()
@@ -874,6 +977,7 @@ class MainWindow(QMainWindow):
             self.room_list.set_monitoring(
                 room.id, self._service.is_monitoring(room.id)
             )
+            self.room_list.set_auto_monitor(room.id, True)
             started += 1
         self.status_label.setText(f"已开始监控 {started} 个直播间")
         self._refresh_summary()
@@ -885,26 +989,120 @@ class MainWindow(QMainWindow):
                 continue
             self._service.stop_monitor(room.id)
             self.room_list.set_monitoring(room.id, False)
+            self.room_list.set_auto_monitor(room.id, False)
             stopped += 1
         self.status_label.setText(f"已停止监控 {stopped} 个直播间")
         self._refresh_summary()
 
+    def _room_nickname(self, room_id: int) -> str:
+        try:
+            room = self._service.get_room(room_id)
+        except Exception:  # noqa: BLE001 - 昵称仅用于展示
+            return ""
+        return getattr(room, "nickname", "") or "" if room is not None else ""
+
     def _on_room_added(self, room_id: int, web_rid: str, display_name: str) -> None:
-        self.room_list.add_room(room_id, web_rid, display_name)
+        room = self._service.get_room(room_id)
+        self.room_list.add_room(
+            room_id,
+            web_rid,
+            display_name,
+            nickname=self._room_nickname(room_id),
+            auto_monitor=bool(
+                room is None or (room.auto_monitor and not room.monitor_paused)
+            ),
+            auto_record=bool(room is None or room.auto_record),
+        )
         self.rooms_page.refresh_empty_state()
-        self.status_label.setText(f"已添加直播间 {room_id}")
+        self.status_label.setText(f"已添加直播间 {room_id}，已自动进入监控")
+        # 自动监控任务异步注册，稍后同步真实状态，避免界面误显示未监控。
+        QTimer.singleShot(
+            150,
+            lambda rid=room_id: self._sync_room_monitor_ui(rid),
+        )
         self._refresh_summary()
 
+    def _on_toggle_room_auto_monitor(self, room_id: int) -> None:
+        room = self._service.get_room(room_id)
+        if room is None:
+            return
+        enabled = not room.auto_monitor
+        try:
+            self._service.set_room_auto_monitor(room_id, enabled)
+        except Exception as e:  # noqa: BLE001
+            logger.exception("切换主播自动监控失败 room_id=%s", room_id)
+            show_warning(self, "操作失败", str(e))
+            return
+        self.room_list.set_auto_monitor(room_id, enabled)
+        self.status_label.setText(
+            f"直播间 {room_id} 已{'恢复' if enabled else '暂停'}自动监控"
+        )
+        QTimer.singleShot(
+            150,
+            lambda rid=room_id: self._sync_room_monitor_ui(rid),
+        )
+        self._update_room_actions()
+        self._refresh_summary()
+
+    def _on_toggle_room_auto_record(self, room_id: int) -> None:
+        room = self._service.get_room(room_id)
+        if room is None:
+            return
+        enabled = not room.auto_record
+        try:
+            self._service.set_room_auto_record(room_id, enabled)
+        except Exception as e:  # noqa: BLE001
+            logger.exception("切换主播自动录制失败 room_id=%s", room_id)
+            show_warning(self, "操作失败", str(e))
+            return
+        self.room_list.set_auto_record(room_id, enabled)
+        self.status_label.setText(
+            f"直播间 {room_id} 已{'开启' if enabled else '关闭'}自动录制"
+        )
+        self._refresh_summary()
+
+    def _sync_room_monitor_ui(self, room_id: int) -> None:
+        try:
+            room = self._service.get_room(room_id)
+            if room is None:
+                return
+            monitoring = self._service.is_monitoring(room_id)
+            self.room_list.set_monitoring(room_id, monitoring)
+            self.room_list.set_auto_monitor(
+                room_id, bool(room.auto_monitor and not room.monitor_paused)
+            )
+            self.room_list.set_auto_record(room_id, bool(room.auto_record))
+            if self.room_list.selected_room_id() == room_id:
+                self._update_room_actions()
+        except RuntimeError:
+            # 窗口已销毁（例如测试退出或应用关闭）时忽略延迟 UI 同步。
+            return
+
     def _on_room_updated(self, room_id: int, web_rid: str, display_name: str) -> None:
-        self.room_list.update_room(room_id, web_rid, display_name)
+        self.room_list.update_room(
+            room_id,
+            web_rid,
+            display_name,
+            nickname=self._room_nickname(room_id),
+        )
 
     def _on_room_removed(self, room_id: int) -> None:
         self.room_list.remove_room(room_id)
         self.rooms_page.refresh_empty_state()
         self._refresh_summary()
 
-    def _on_room_state_updated(self, _room_id: int, _snapshot: dict) -> None:
+    def _on_room_state_updated(self, room_id: int, _snapshot: dict) -> None:
+        self._sync_room_monitor_ui(room_id)
         self._refresh_summary()
+
+    def _sync_all_room_monitor_ui(self) -> None:
+        """启动自动恢复监控后，将后台真实监控/偏好状态同步到主播列表。"""
+        try:
+            room_ids = list(self.room_list._room_rows.keys())
+        except RuntimeError:
+            return
+        for room_id in room_ids:
+            self._sync_room_monitor_ui(room_id)
 
     def _update_room_actions(self) -> None:
         room_id = self.room_list.selected_room_id()
@@ -928,12 +1126,21 @@ class MainWindow(QMainWindow):
 
     def _on_task_stopped(self, room_id: int) -> None:
         self.room_list.set_monitoring(room_id, False)
+        room = self._service.get_room(room_id)
+        if room is not None:
+            self.room_list.set_auto_monitor(
+                room_id, bool(room.auto_monitor and not room.monitor_paused)
+            )
         self.status_label.setText(f"直播间 {room_id} 已停止监控")
         self._update_room_actions()
         self._refresh_summary()
 
     def _on_recording_started(self, room_id: int, snapshot: dict) -> None:
-        self.room_list.set_recording(room_id, True)
+        source = (
+            "manual" if room_id in self._manual_recording_rooms else "auto"
+        )
+        self._manual_recording_rooms.discard(room_id)
+        self.room_list.set_recording(room_id, True, source=source)
         self.status_label.setText(f"直播间 {room_id} 开始录制")
         logger.info("房间 %s 开始录制: %s", room_id, snapshot.get("file_path"))
         self._notify.on_started(room_id, snapshot)
@@ -941,6 +1148,7 @@ class MainWindow(QMainWindow):
         self._refresh_summary()
 
     def _on_recording_finished(self, room_id: int, snapshot: dict) -> None:
+        self._manual_recording_rooms.discard(room_id)
         scope = snapshot.get("scope", "segment")
         size = snapshot.get("file_size")
         status = snapshot.get("status", "")
@@ -955,6 +1163,15 @@ class MainWindow(QMainWindow):
             self.status_label.setText(
                 f"直播间 {room_id} 录制结束，文件 {size or 0} 字节"
             )
+        if scope == "session":
+            result_text = f"无文件（{error or '直播已结束'}）"
+        elif status == "failed":
+            result_text = f"失败：{error or '未知错误'}"
+        elif status == "completed":
+            result_text = f"已完成 · {self._format_bytes(int(size or 0))}"
+        else:
+            result_text = f"{status or '已结束'} · {self._format_bytes(int(size or 0))}"
+        self.room_list.set_last_recording_result(room_id, result_text[:120])
         logger.info(
             "房间 %s 录制结束 scope=%s status=%s size=%s file=%s",
             room_id,
@@ -964,10 +1181,73 @@ class MainWindow(QMainWindow):
             snapshot.get("file_path"),
         )
         self._notify.on_finished(room_id, snapshot)
-        if self.pages.currentIndex() == PAGE_HISTORY:
+        if self.pages.currentIndex() in (PAGE_HISTORY, PAGE_OVERVIEW):
             self._refresh_history()
+        if self.pages.currentIndex() == PAGE_TASKS:
+            self._refresh_tasks()
         self._update_room_actions()
         self._refresh_summary()
+
+    # ------------------------------------------------------------------
+    # 后处理（无损封装）
+    # ------------------------------------------------------------------
+    def _on_postprocess_updated(self, recording_id: int, payload: dict) -> None:
+        status = str(payload.get("status") or "")
+        error = str(payload.get("error") or "")
+        output = str(payload.get("output_path") or "")
+        if status == "completed":
+            text = f"录制 #{recording_id} 封装完成"
+            self.status_label.setText(f"{text}：{output}")
+            self._show_toast(text, "success")
+        elif status == "failed":
+            text = f"录制 #{recording_id} 已完成，但格式封装失败"
+            self.status_label.setText(f"{text}：{error}")
+            self._show_toast(f"{text}（原始文件已保留）", "warning")
+        elif status in ("pending", "processing"):
+            self.status_label.setText(f"录制 #{recording_id} 正在封装…")
+        current = self.pages.currentIndex()
+        if current in (PAGE_HISTORY, PAGE_OVERVIEW):
+            self._refresh_history()
+        if current in (PAGE_TASKS, PAGE_OVERVIEW):
+            self._refresh_tasks()
+        self._refresh_summary()
+
+    def _on_postprocess_detail_requested(self, recording_id: int) -> None:
+        if self._database is None:
+            show_info(self, "提示", "当前运行方式未提供数据库，无法查看封装详情。")
+            return
+        record = self._database.get_recording(int(recording_id))
+        if record is None:
+            show_warning(self, "记录不存在", f"找不到录制记录 #{recording_id}。")
+            return
+        record = self._database.attach_postprocess_to_recordings([record])[0]
+        jobs: list[dict] = []
+        if self._postprocess is not None:
+            try:
+                jobs = self._postprocess.list_jobs(int(recording_id))
+            except Exception:  # noqa: BLE001 - 详情读取失败不应崩溃
+                logger.exception("读取后处理任务失败 recording_id=%s", recording_id)
+        dialog = PostProcessDetailDialog(record, jobs, self)
+        dialog.exec()
+
+    def _on_postprocess_retry_requested(self, recording_id: int) -> None:
+        if self._postprocess is None:
+            show_info(self, "提示", "后处理服务未启用，无法重新封装。")
+            return
+        try:
+            queued = self._postprocess.retry(int(recording_id))
+        except Exception as e:  # noqa: BLE001 - 失败必须明确反馈
+            logger.exception("重新封装入队失败 recording_id=%s", recording_id)
+            show_warning(self, "无法重新封装", f"重新封装失败：{e}")
+            return
+        if queued:
+            self.status_label.setText(f"录制 #{recording_id} 已加入重新封装队列")
+            self._show_toast("已加入重新封装队列", "info")
+        else:
+            self.status_label.setText(
+                f"录制 #{recording_id} 未启动新的封装任务（可能正在进行或已完成）"
+            )
+            self._show_toast("封装正在进行或已完成，无需重复执行", "info")
 
     def _on_recording_error(self, room_id: int, message: str) -> None:
         # 兼容信号只负责状态栏文本；房间行与通知由结构化信号驱动。
@@ -976,6 +1256,8 @@ class MainWindow(QMainWindow):
         self._refresh_summary()
 
     def _on_recording_error_info(self, room_id: int, payload: dict) -> None:
+        if str(payload.get("phase") or "") == "start":
+            self._manual_recording_rooms.discard(room_id)
         logger.warning(
             "房间 %s 录制错误 phase=%s category=%s retryable=%s",
             room_id,
@@ -984,6 +1266,10 @@ class MainWindow(QMainWindow):
             payload.get("retryable"),
         )
         self._notify.on_error(room_id, payload)
+        message = str(payload.get("message") or payload.get("error") or "")
+        self.room_list.set_last_recording_result(
+            room_id, f"录制错误：{message or payload.get('category') or '未知'}"[:120]
+        )
 
     def _on_recording_reconnecting(self, room_id: int, snapshot: dict) -> None:
         attempt = snapshot.get("attempt", 1)
@@ -1030,6 +1316,7 @@ class MainWindow(QMainWindow):
             self._tray.set_auto_record(enabled)
         self.auto_record_toggled.emit(enabled)
         self.status_label.setText("自动录制已开启" if enabled else "自动录制已关闭")
+        self._refresh_summary()
 
     # ------------------------------------------------------------------
     # 历史 / 目录
@@ -1041,6 +1328,7 @@ class MainWindow(QMainWindow):
             logger.exception("读取录制历史失败")
             rows = []
         self.history_page.set_records(rows)
+        self.overview_page.set_recent(rows[:6])
 
     def _archive_dir(self) -> Optional[Path]:
         if self._settings_service is None:
@@ -1094,6 +1382,8 @@ class MainWindow(QMainWindow):
         if self._on_settings_applied is not None:
             self._on_settings_applied(saved)
         self.status_label.setText("设置已保存")
+        self.overview_page.set_environment(self._overview_environment())
+        self._show_toast("设置已保存并生效", "success")
 
     def _on_open_settings(self) -> None:
         self._navigate(PAGE_SETTINGS)
@@ -1313,15 +1603,135 @@ class MainWindow(QMainWindow):
             recording = len(self._recording.active_rooms())
         except Exception:  # noqa: BLE001
             recording = 0
+        waiting_start = 0
+        recording_errors = 0
+        for room in rooms:
+            if room.id is None:
+                continue
+            state = getattr(room, "state", None)
+            active = self._recording.is_recording(room.id)
+            if (
+                getattr(state, "last_confirmed_room_state", "") == "LIVE"
+                and not active
+            ):
+                waiting_start += 1
+            if self.room_list.recording_state(room.id) == "failed":
+                recording_errors += 1
+        pp_pending = pp_processing = pp_failed = 0
+        if self._postprocess is not None:
+            try:
+                for job in self._postprocess.latest_overview(limit=10000):
+                    job_status = str(job.get("status") or "")
+                    if job_status == "pending":
+                        pp_pending += 1
+                    elif job_status == "processing":
+                        pp_processing += 1
+                    elif job_status == "failed":
+                        pp_failed += 1
+            except Exception:  # noqa: BLE001 - 后处理统计失败不影响主界面
+                logger.debug("读取后处理统计失败", exc_info=True)
         self.summary_label.setText(
             f"{len(rooms)} 个主播 · {monitoring} 监控中 · {recording} 录制中"
         )
         self.rooms_page.set_summary(len(rooms), monitoring, live, recording)
         self.sidebar.set_counts(monitoring, recording)
-        self.connection_pill.setText(f"{monitoring} 监控中 · {recording} 录制中")
+        self.connection_pill.setText(f"● {monitoring} 监控中 · {recording} 录制中")
+        self.overview_page.set_summary(
+            len(rooms),
+            monitoring,
+            live,
+            recording,
+            auto_record=self._auto_record,
+            tray_available=getattr(self, "_tray", None) is not None,
+            waiting_start=waiting_start,
+            recording_errors=recording_errors,
+            postprocess_pending=pp_pending,
+            postprocess_processing=pp_processing,
+            postprocess_failed=pp_failed,
+        )
         self._refresh_tasks()
         if self._tray is not None:
             self._tray.set_recording_count(recording)
+
+    def _overview_environment(self) -> dict:
+        info: dict = {
+            "version": f"v{__version__} · Windows 桌面",
+            "monitor_interval": "—",
+            "ffmpeg": "—",
+            "recordings_dir": "—",
+            "data_dir": "—",
+            "schema_version": "—",
+            "disk_summary": "",
+            "disk_text": "—",
+            "disk_warning": False,
+        }
+        disk_target: Optional[Path] = None
+        min_free_mb = 1024.0
+        if self._settings_service is not None:
+            try:
+                current = self._settings_service.load()
+                info["monitor_interval"] = f"{current.monitor_interval_s:g} 秒"
+                ffmpeg = current.ffmpeg_path or "未配置"
+                if len(ffmpeg) > 40:
+                    ffmpeg = ffmpeg[:18] + "…" + ffmpeg[-19:]
+                info["ffmpeg"] = ffmpeg
+                disk_target = Path(current.recordings_dir)
+                min_free_mb = max(float(current.min_free_mb), 1024.0)
+            except Exception:  # noqa: BLE001 - 读取设置失败展示占位
+                logger.debug("读取设置失败", exc_info=True)
+        if self._recording is not None:
+            try:
+                info["recordings_dir"] = str(self._recording.output_dir)
+                disk_target = Path(self._recording.output_dir)
+            except Exception:  # noqa: BLE001
+                pass
+        if self._database is not None:
+            data_dir = str(self._database.db_path.parent)
+            if len(data_dir) > 40:
+                data_dir = data_dir[:18] + "…" + data_dir[-19:]
+            info["data_dir"] = data_dir
+            info["schema_version"] = f"v{self._database.schema_version}"
+            if disk_target is None:
+                disk_target = self._database.db_path.parent
+        if disk_target is not None:
+            probe_path = disk_target
+            while not probe_path.exists() and probe_path.parent != probe_path:
+                probe_path = probe_path.parent
+            try:
+                usage = shutil.disk_usage(str(probe_path))
+                free_bytes = int(usage.free)
+                total_bytes = int(usage.total)
+                free_mb = free_bytes / 1048576.0
+                percent = (free_bytes / total_bytes * 100.0) if total_bytes else 0.0
+                summary = (
+                    f"可用 {self._format_bytes(free_bytes)} / "
+                    f"{self._format_bytes(total_bytes)}（剩余 {percent:.1f}%）"
+                )
+                info["disk_summary"] = summary
+                info["disk_text"] = summary
+                info["disk_warning"] = bool(
+                    total_bytes and free_mb < min_free_mb
+                )
+                if info["disk_warning"]:
+                    info["disk_text"] = (
+                        summary + f" · 低于安全阈值 {self._format_bytes(int(min_free_mb * 1048576))}"
+                    )
+            except OSError:
+                logger.debug("读取磁盘空间失败 target=%s", disk_target, exc_info=True)
+        return info
+
+    def _refresh_overview(self) -> None:
+        self._refresh_summary()
+        self._refresh_history()
+        summary = None
+        service = getattr(self, "stats_service", None)
+        if service is not None:
+            try:
+                summary = service.overview()
+            except Exception:  # noqa: BLE001 - 统计失败只影响总览卡片
+                logger.warning("读取录制统计概览失败", exc_info=True)
+        self.overview_page.set_recording_stats(summary)
+        self.overview_page.set_environment(self._overview_environment())
 
     @staticmethod
     def _format_bytes(size: int) -> str:
@@ -1350,6 +1760,7 @@ class MainWindow(QMainWindow):
         if self._recording is None:
             self.tasks_page.set_rows([])
             self.tasks_page.set_summary(0, "—", "—")
+            self.overview_page.set_tasks([])
             return
         try:
             active = self._recording.active_rooms()
@@ -1400,10 +1811,78 @@ class MainWindow(QMainWindow):
             self._format_bytes(total_bytes),
             self._format_speed(speed_total / speed_count) if speed_count else "—",
         )
+        self.overview_page.set_tasks(rows)
+        self._refresh_postprocess_rows()
+
+    def _refresh_postprocess_rows(self) -> None:
+        if self._postprocess is None:
+            self.tasks_page.set_postprocess_rows([])
+            return
+        try:
+            jobs = self._postprocess.latest_overview(limit=100)
+        except Exception:  # noqa: BLE001 - 后处理状态读取失败不影响录制
+            logger.exception("读取后处理任务概览失败")
+            return
+        rows: list[dict] = []
+        for job in jobs:
+            rec_status = str(job.get("recording_status") or "")
+            pp_status = str(job.get("status") or "")
+            if pp_status in ("pending", "processing"):
+                text, tone = "正在封装", "accent"
+            elif pp_status == "completed":
+                text, tone = "封装完成", "success"
+            elif pp_status == "failed":
+                if rec_status == "completed":
+                    text, tone = "录制已完成，格式封装失败", "danger"
+                else:
+                    text, tone = "格式封装失败", "danger"
+            else:
+                text, tone = pp_status or "—", "neutral"
+            name = (
+                str(job.get("display_name_snapshot") or "").strip()
+                or str(job.get("web_rid_snapshot") or "").strip()
+                or "（未知主播）"
+            )
+            output = str(job.get("output_path") or "")
+            can_retry = (
+                rec_status == "completed"
+                and pp_status not in ("pending", "processing")
+                and not (
+                    pp_status == "completed"
+                    and output
+                    and Path(output).is_file()
+                )
+            )
+            rows.append(
+                {
+                    "recording_id": job.get("recording_id"),
+                    "title": f"{name} · #{job.get('recording_id')}",
+                    "status_text": text,
+                    "tone": tone,
+                    "container": job.get("container") or "—",
+                    "output_path": output or "—",
+                    "error": job.get("error") or "—",
+                    "has_job": True,
+                    "source_path": str(
+                        job.get("source_path")
+                        or job.get("recording_file_path")
+                        or ""
+                    ),
+                    "can_retry": can_retry,
+                }
+            )
+        self.tasks_page.set_postprocess_rows(rows)
 
     def _on_tasks_tick(self) -> None:
-        if self.pages.currentIndex() == PAGE_TASKS:
+        # 窗口隐藏（最小化到托盘、关闭收尾或测试夹具未显示窗口）时不刷新，
+        # 避免隐藏窗口持续查询数据库与重绘列表。
+        if not self.isVisible():
+            return
+        current = self.pages.currentIndex()
+        if current in (PAGE_TASKS, PAGE_OVERVIEW):
             self._refresh_tasks()
+        if current == PAGE_OVERVIEW:
+            self._refresh_summary()
 
     def _on_theme_changed(self, _effective: str) -> None:
         self._apply_theme()
@@ -1412,11 +1891,20 @@ class MainWindow(QMainWindow):
         tokens = self._theme.tokens
         self.sidebar.set_theme_tokens(tokens)
         self.sidebar.set_theme_mode(self._theme.mode)
+        self.overview_page.set_theme_tokens(tokens)
         self.rooms_page.set_theme_tokens(tokens)
         self.tasks_page.set_theme_tokens(tokens)
         self.history_page.set_theme_tokens(tokens)
         if self.library_page is not None:
             self.library_page.set_theme_tokens(tokens)
+        if getattr(self, "automation_page", None) is not None and hasattr(
+            self.automation_page, "set_theme_tokens"
+        ):
+            self.automation_page.set_theme_tokens(tokens)
+        if getattr(self, "stats_page", None) is not None and hasattr(
+            self.stats_page, "set_theme_tokens"
+        ):
+            self.stats_page.set_theme_tokens(tokens)
         self.logs_page.set_theme_tokens(tokens)
         if self.settings_page is not None:
             self.settings_page.set_theme_tokens(tokens)
@@ -1424,6 +1912,7 @@ class MainWindow(QMainWindow):
         self.btn_top_refresh.setIcon(
             icons.icon("refresh", tokens.text_secondary, 15)
         )
+        self._toast.set_theme_tokens(tokens)
         self.sidebar.set_theme_note(self._theme.effective_label())
         trace_window(self, "theme_applied", theme=self._theme.effective_label())
         QTimer.singleShot(0, lambda: self._theme.refresh_title_bar(self))
@@ -1434,6 +1923,8 @@ class MainWindow(QMainWindow):
 
     def dispose(self) -> None:
         """应用退出时释放托盘与日志桥接（可重复调用）。"""
+        if getattr(self, "_tasks_timer", None) is not None:
+            self._tasks_timer.stop()
         self._notify.dispose()
         if self._tray is not None:
             self._tray.dispose()
@@ -1457,6 +1948,8 @@ class MainWindow(QMainWindow):
         central = self.centralWidget()
         if self._closing_overlay is not None and central is not None:
             self._closing_overlay.setGeometry(central.geometry())
+        if getattr(self, "_toast", None) is not None and self._toast.isVisible():
+            self._toast.reposition()
 
     def changeEvent(self, event) -> None:  # type: ignore[override]
         if event.type() == QEvent.Type.WindowStateChange:
@@ -1523,6 +2016,7 @@ class MainWindow(QMainWindow):
 
         self._closing = True
         self._shutdown_started = True
+        self._tasks_timer.stop()
         trace_window(self, "close_accepted", active=len(active))
         logger.info("主窗口关闭，开始后台退出（录制中房间=%s）", active)
         # 后台停止期间保持窗口可见并给出明确状态，避免用户误以为程序卡死。
@@ -1566,14 +2060,6 @@ class MainWindow(QMainWindow):
         # 覆盖层挂在主窗口上而非 central 下，避免继承“禁用”状态导致进度条不刷新。
         overlay = QFrame(self)
         overlay.setObjectName("ClosingOverlay")
-        overlay.setStyleSheet(
-            "QFrame#ClosingOverlay { background-color: rgba(16, 20, 28, 190); }"
-            "QLabel#ClosingOverlayText { color: #f5f7fa; font-size: 15px; }"
-            "QProgressBar { border: 1px solid rgba(255, 255, 255, 110);"
-            " border-radius: 4px; background: rgba(255, 255, 255, 30);"
-            " max-height: 8px; }"
-            "QProgressBar::chunk { background-color: #4c9aff; border-radius: 4px; }"
-        )
         layout = QVBoxLayout(overlay)
         layout.setAlignment(Qt.AlignmentFlag.AlignCenter)
         layout.setSpacing(14)

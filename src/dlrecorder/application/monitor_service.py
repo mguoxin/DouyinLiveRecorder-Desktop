@@ -52,11 +52,18 @@ class MonitorService(QObject):
         parser: DouyinParser,
         monitor_interval_s: float = 120.0,
         parent: Optional[QObject] = None,
+        *,
+        auto_start_monitors: bool = False,
+        default_auto_monitor: bool = True,
+        default_auto_record: bool = True,
     ) -> None:
         super().__init__(parent)
         self._db = db
         self._parser = parser
         self._interval = monitor_interval_s
+        self._auto_start_monitors = bool(auto_start_monitors)
+        self._default_auto_monitor = bool(default_auto_monitor)
+        self._default_auto_record = bool(default_auto_record)
         self._rooms: dict[int, Room] = {}
         self._shutdown_report: Optional[WorkerShutdownReport] = None
         self._worker = MonitorWorker(self)
@@ -75,8 +82,14 @@ class MonitorService(QObject):
         self._worker.start()
 
     def load_rooms(self) -> None:
-        """从数据库加载房间列表。"""
+        """从数据库加载房间列表及主播级偏好。"""
+        prefs = self._db.list_room_preferences()
         for room in self._db.list_rooms():
+            pref = prefs.get(room.id)
+            if pref is not None:
+                room.auto_monitor = bool(pref["auto_monitor"])
+                room.auto_record = bool(pref["auto_record"])
+                room.monitor_paused = bool(pref["monitor_paused"])
             self._rooms[room.id] = room
 
     def get_rooms(self) -> list[Room]:
@@ -87,12 +100,12 @@ class MonitorService(QObject):
         return self._interval
 
     def set_monitor_interval(self, interval_s: float) -> None:
-        """修改监控间隔；仅对之后启动的监控任务生效。"""
+        """修改监控间隔；运行中的监控任务会在当前休眠周期内按新间隔生效。"""
         value = float(interval_s)
         if value <= 0:
             raise ValueError("监控间隔必须大于 0")
         self._interval = value
-        logger.info("监控间隔已更新: %s 秒（对后续启动的监控生效）", value)
+        logger.info("监控间隔已更新: %s 秒（运行中任务自动按新间隔调度）", value)
 
     def get_room(self, room_id: int) -> Optional[Room]:
         return self._rooms.get(room_id)
@@ -249,8 +262,32 @@ class MonitorService(QObject):
             display_name=name,
             anchor_id=sec_uid,
             nickname=nickname,
+            auto_monitor=self._default_auto_monitor,
+            auto_record=self._default_auto_record,
+            monitor_paused=False,
         )
+        try:
+            self._db.set_room_preference(
+                room_id,
+                auto_monitor=room.auto_monitor,
+                auto_record=room.auto_record,
+                monitor_paused=False,
+            )
+        except Exception:  # noqa: BLE001 - 偏好写入失败不阻断添加主播
+            logger.exception("写入主播偏好失败 room_id=%s", room_id)
         self._rooms[room_id] = room
+        if (
+            self._auto_start_monitors
+            and room.auto_monitor
+            and not room.monitor_paused
+        ):
+            logger.info(
+                "新增主播自动进入监控 room_id=%s web_rid=%s 自动录制=%s",
+                room_id,
+                rid,
+                room.auto_record,
+            )
+            self.start_monitor(room_id, persist=False)
         self.room_added.emit(room_id, rid, name)
         return room_id
 
@@ -354,10 +391,70 @@ class MonitorService(QObject):
         self._rooms.pop(room_id, None)
         self.room_removed.emit(room_id)
 
-    def start_monitor(self, room_id: int) -> None:
+    def set_default_auto_monitor(self, enabled: bool) -> None:
+        """全局默认：仅影响之后新增的主播，不覆盖已有主播偏好。"""
+        self._default_auto_monitor = bool(enabled)
+
+    def set_default_auto_record(self, enabled: bool) -> None:
+        self._default_auto_record = bool(enabled)
+
+    def auto_monitor_room_ids(self) -> list[int]:
+        """应自动恢复监控的房间：开启自动监控且未被用户暂停。"""
+        result: list[int] = []
+        for room in self._rooms.values():
+            if (
+                room.id is not None
+                and room.auto_monitor
+                and not room.monitor_paused
+            ):
+                result.append(int(room.id))
+        return result
+
+    def set_room_auto_monitor(self, room_id: int, enabled: bool) -> bool:
+        room = self._rooms.get(room_id)
+        if room is None:
+            return False
+        enabled = bool(enabled)
+        room.auto_monitor = enabled
+        room.monitor_paused = not enabled
+        self._db.set_room_preference(
+            room_id,
+            auto_monitor=enabled,
+            monitor_paused=not enabled,
+        )
+        if enabled:
+            self.start_monitor(room_id, persist=False)
+        else:
+            self.stop_monitor(room_id, persist_pause=False)
+        logger.info(
+            "主播自动监控已%s room_id=%s", "开启" if enabled else "关闭", room_id
+        )
+        return True
+
+    def set_room_auto_record(self, room_id: int, enabled: bool) -> bool:
+        room = self._rooms.get(room_id)
+        if room is None:
+            return False
+        enabled = bool(enabled)
+        room.auto_record = enabled
+        self._db.set_room_preference(room_id, auto_record=enabled)
+        logger.info(
+            "主播自动录制已%s room_id=%s", "开启" if enabled else "关闭", room_id
+        )
+        return True
+
+    def start_monitor(self, room_id: int, *, persist: bool = True) -> None:
         room = self._rooms.get(room_id)
         if room is None:
             return
+        if persist:
+            changed = room.monitor_paused or not room.auto_monitor
+            room.monitor_paused = False
+            room.auto_monitor = True
+            if changed:
+                self._db.set_room_preference(
+                    room_id, auto_monitor=True, monitor_paused=False
+                )
         # Session 由事件循环在线程内创建并绑定到唯一任务，避免快速启停产生孤立记录。
         self._worker.start_monitor(
             room,
@@ -365,9 +462,17 @@ class MonitorService(QObject):
             self._interval,
             session_starter=self._db.start_session,
             session_ender=self._db.end_session,
+            interval_provider=lambda: self._interval,
         )
 
-    def stop_monitor(self, room_id: int) -> None:
+    def stop_monitor(self, room_id: int, *, persist_pause: bool = True) -> None:
+        room = self._rooms.get(room_id)
+        if persist_pause and room is not None and not room.monitor_paused:
+            room.monitor_paused = True
+            try:
+                self._db.set_room_preference(room_id, monitor_paused=True)
+            except Exception:  # noqa: BLE001
+                logger.exception("持久化暂停状态失败 room_id=%s", room_id)
         # 停止请求必须始终进入事件循环，不能因任务尚未注册而被丢弃。
         self._worker.stop_monitor(room_id)
 
