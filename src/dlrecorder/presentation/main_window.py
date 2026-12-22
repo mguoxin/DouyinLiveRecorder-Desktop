@@ -1192,6 +1192,10 @@ class MainWindow(QMainWindow):
     # 后处理（无损封装）
     # ------------------------------------------------------------------
     def _on_postprocess_updated(self, recording_id: int, payload: dict) -> None:
+        if self._shutdown_complete:
+            # 退出收尾已完成后，丢弃迟到的后处理状态信号：其会覆盖“已停止…”
+            # 最终状态提示（数据库状态由服务层照常落库，此处仅关闭 UI 刷新）。
+            return
         status = str(payload.get("status") or "")
         error = str(payload.get("error") or "")
         output = str(payload.get("output_path") or "")
