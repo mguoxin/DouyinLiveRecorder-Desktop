@@ -1,6 +1,6 @@
 # 抖音直播监控与录制工具（Windows 桌面版）
 
-[![Release](https://img.shields.io/badge/release-v1.0.0-blue)](https://github.com/mguoxin/DouyinLiveRecorder-Desktop/releases/tag/v1.0.0)
+[![Release](https://img.shields.io/badge/release-v1.1.0-blue)](https://github.com/mguoxin/DouyinLiveRecorder-Desktop/releases/tag/v1.1.0)
 [![Platform](https://img.shields.io/badge/platform-Windows%20x64-lightgrey)]()
 [![Python](https://img.shields.io/badge/python-3.12-blue)]()
 
@@ -9,12 +9,12 @@ FFmpeg 录制与自动续录；内置 FFmpeg，解压即用。
 
 ## 下载与安装
 
-> **当前正式版本：v1.0.0（Windows x64 便携版）**。
-> 下载入口：<https://github.com/mguoxin/DouyinLiveRecorder-Desktop/releases/tag/v1.0.0>
+> **当前正式版本：v1.1.0（Windows x64 便携版，2026-12-18 发布）**。
+> 下载入口：<https://github.com/mguoxin/DouyinLiveRecorder-Desktop/releases/tag/v1.1.0>
 
-- 正式包：`DouyinLiveRecorder-v1.0.0-win64.zip`（onedir 便携版）。
+- 正式包：`DouyinLiveRecorder-v1.1.0-win64.zip`（onedir 便携版）。
   文件大小与 SHA-256 见该 Release 附件 `SHA256SUMS.txt`
-  （仓库内 `docs/releases/v1.0.0/SHA256SUMS.txt` 同值）。
+  （仓库内 `docs/releases/v1.1.0/SHA256SUMS.txt` 同值）。
 - 同一 Release 附带内置 FFmpeg 所静态链接的 LGPL 组件对应源码归档（19 份）、
   源码清单与校验和；许可全文与获取方式见包内 `THIRD_PARTY_NOTICES.txt`、
   `LICENSES\`、`SOURCE-MANIFEST.csv` 与 `FFMPEG-SOURCE-OFFER.txt`。
@@ -30,17 +30,17 @@ FFmpeg 录制与自动续录；内置 FFmpeg，解压即用。
 
 ## 界面截图
 
-浅色主题主界面：
+浅色主题主界面（v1.1.0）：
 
-![浅色主题主界面](docs/screenshots/release-0.4.0/02-main-light.png)
+![浅色主题主界面](docs/screenshots/release-1.1.0/01-main-light.png)
 
-深色主题主界面：
+深色主题主界面（v1.1.0）：
 
-![深色主题主界面](docs/screenshots/release-0.4.0/05-main-dark.png)
+![深色主题主界面](docs/screenshots/release-1.1.0/02-main-dark.png)
 
-最小化后驻留系统托盘：
+主播管理页（v1.1.0）：
 
-![系统托盘](docs/screenshots/release-0.4.0/03-taskbar-tray.png)
+![主播管理页](docs/screenshots/release-1.1.0/03-rooms-light.png)
 
 ## 已知问题
 
@@ -49,17 +49,19 @@ FFmpeg 录制与自动续录；内置 FFmpeg，解压即用。
   （或使用界面中的「备份数据」）；程序本身不会自动删除任何录制文件。
 - **未签名 EXE**：当前未进行 Windows 代码签名，首次运行可能触发 SmartScreen“未知发布者”提示。
 - **24 小时长稳未完成**：发布前仅完成 42 分 37 秒持续观察（INTERRUPTED，
-  未达到 24 小时）以及一次 62.85 分钟真实抖音直播录制（PASS）；
-  不能据此宣称 24 小时长稳通过。
+  未达到 24 小时）；真实抖音直播录制已完成两次并通过——v1.0.0 时期 62.85 分钟、
+  v1.1.0 正式包 2026-12-22 补验 62 分钟（15:58:43–17:00:44，含真实下播自动结束
+  与自动封装）。不能据此宣称 24 小时长稳通过。
 - 解析主链路依赖抖音公开接口与签名规则，接口变化时需要同步上游引擎；旧页面解析回退链路仍可独立工作。
-- 低配机器（i3 / 4GB）、Windows 10、多显示器/高 DPI 尚未真机验收；
-  目前只有 2 核亲和性限制下的模拟基准结果。
+- 低配机器（i3 / 4GB）、Windows 10、多显示器尚未真机验收；150% 高 DPI 已在
+  实机验证（v1.1.0 真实录制全程界面与截图正常），多显示器因本机仅单屏无法验证。
 - 退出时窗口可能短暂无响应：正在按 q → terminate → kill 顺序停止 FFmpeg，属正常收尾。
 - 完整问题清单与状态见 [docs/FOLLOW_UP_ISSUES.md](docs/FOLLOW_UP_ISSUES.md)。
 
 ## 文档
 
-- [v1.0.0 发布说明](docs/releases/v1.0.0/V1.0.0-RELEASE-NOTES.md) ·
+- [v1.1.0 发布说明](docs/releases/v1.1.0/V1.1.0-RELEASE-NOTES.md) ·
+  [v1.0.0 发布说明](docs/releases/v1.0.0/V1.0.0-RELEASE-NOTES.md) ·
   [第三方许可审查](docs/releases/v1.0.0/V1.0.0-LICENSE-AUDIT.md) ·
   [0.4.1 发布说明](docs/RELEASE_0.4.1.md) · [项目状态](docs/PROJECT_STATUS.md)
 - [第三方组件与许可说明](THIRD_PARTY_NOTICES.txt)
@@ -71,8 +73,10 @@ FFmpeg 录制与自动续录；内置 FFmpeg，解压即用。
 
 已实现并通过自动化测试（离线）：
 
-- 直播间配置：添加、编辑、删除、持久化与参数校验；支持直接粘贴 `live.douyin.com/<数字>`、
-  `www.douyin.com/follow/live/<数字>`、`www.douyin.com/root/live/<数字>` 等链接（可带查询参数与分享文案）；
+- 直播间配置：添加、编辑、删除、持久化与参数校验；v1.1.0 起**统一识别 13 种抖音入口**
+  （App 分享短链、完整分享文案、分享卡片、`live.douyin.com/<数字>`、`www.douyin.com/follow/live/<数字>`、
+  `www.douyin.com/root/live/<数字>`、主播主页 URL/短链、推荐页、搜索页、抖音号、UID、sec_uid、纯数字房间号），
+  短链最多 5 跳逐跳域名校验；识别 → 确认 → 自动监控/自动录制一步完成；
   删除房间保留录制历史与文件。
 - 监控任务：多房间并发监控、任务隔离、停止与异常退出处理、Session 历史记录；瞬时排队已满只提示一次并自动重试，不再刷屏报错。
 - 单实例运行：Windows 命名互斥量，进程终止前不提前释放。
@@ -89,7 +93,9 @@ FFmpeg 录制与自动续录；内置 FFmpeg，解压即用。
 - 清晰度与登录（0.3.0）：设置界面可选 OD/UHD/HD/SD/LD，解析不可用时自动回退下一档；
   抖音 Cookie 使用 Windows DPAPI 加密保存于本机，不写入数据库、日志与发布包。
 - 自动录制：确认开播后自动开始，停止监控 / 删除房间后自动停止；开关持久化。
-- GUI：房间列表、编辑对话框、录制控制、自动录制开关、录制历史、打开录制目录。
+- GUI（v1.1.0 UI/UX 2.0）：侧边栏多页面布局（总览、主播管理、录制任务、录制历史、录制库、自动化、
+  统计、运行日志、设置），语义 Token 统一深/浅主题，直播/录制状态胶囊、空状态、系统托盘通知、
+  窗口内 Toast 与通知合并；录制任务页实时显示写入量、写入速度、健康状态与重试计数。
 - 软件设置：FFmpeg 路径（含可用性检测）、录制目录、监控间隔、磁盘最低剩余空间、录制清晰度、抖音 Cookie；持久化到 `settings` 表（Cookie 单独加密存储）。
 - 数据保护：磁盘空间不足时阻止开始录制或停止正在进行的录制（不自动删除文件）；数据库一键备份，恢复请求在下次启动时安全执行并保留当前库的安全副本。
 - 交付健壮性：打包运行的数据目录固定在 EXE 所在目录；目录不可写或数据库损坏时，启动会给出可读提示并以退出码 4 结束；备份/恢复在存在 WAL 时也使用 SQLite Backup API 取得一致性副本。
@@ -150,7 +156,7 @@ FFmpeg 录制与自动续录；内置 FFmpeg，解压即用。
 
 ## 数据与文件
 
-- 数据库：`data/app.db`（SQLite，Schema V4；从旧版本启动时自动迁移，迁移前自动备份）。
+- 数据库：`data/app.db`（SQLite，Schema V5；从旧版本启动时自动迁移，迁移前自动备份）。
   源码运行位于当前工作目录；打包程序位于 `DouyinLiveRecorder.exe` 同级的 `data\`。
 - 录制文件：`data/recordings/`。
 - 日志：`data/logs/`。
@@ -166,10 +172,11 @@ FFmpeg 录制与自动续录；内置 FFmpeg，解压即用。
 .venv\Scripts\python.exe -m pytest -q
 ```
 
-当前回归：**577 passed / 0 failed / 0 skipped**（Windows 11，Python 3.12.16）。
+当前回归：**713 passed / 0 failed / 0 skipped**（Windows 11，Python 3.12.16；v1.1.0 发布时与 2026-12-22 两次独立运行一致）。
 测试默认 `DLR_PARSER=mock`，不发起真实抖音请求；
 其中真实 FFmpeg 测试使用项目内置 FFmpeg 与本地生成媒体/本地限速 HTTP 流。
-验收与真实直播证据见 [v1.0.0 发布说明](docs/releases/v1.0.0/V1.0.0-RELEASE-NOTES.md)。
+验收与真实直播证据见 [v1.1.0 发布说明](docs/releases/v1.1.0/V1.1.0-RELEASE-NOTES.md) 与
+[v1.0.0 发布说明](docs/releases/v1.0.0/V1.0.0-RELEASE-NOTES.md)。
 
 0.3.0 新增回归：进程登记表与归属核验（14 项）、Job Object 关闭即终止子进程、
 活动分段登记与陈旧登记清理、清晰度默认/往返/非法回退、Cookie DPAPI 加密与清除、
@@ -221,16 +228,24 @@ PyInstaller 6.22.3 已安装到项目虚拟环境，构建命令：
 
 产物：`dist\DouyinLiveRecorder\DouyinLiveRecorder.exe`（onedir，无控制台窗口）。
 
-v1.0.0 正式发布包：`DouyinLiveRecorder-v1.0.0-win64.zip`，构建自
-`maintenance/v1.0.x` 的发布提交；提交 SHA、字节数与 SHA-256 见
-[docs/releases/v1.0.0/V1.0.0-RELEASE-NOTES.md](docs/releases/v1.0.0/V1.0.0-RELEASE-NOTES.md)
+v1.1.0 正式发布包：`DouyinLiveRecorder-v1.1.0-win64.zip`，构建自
+`ui/ux-v1.1.0-redesign` 的发布提交 `64aac64`；提交 SHA、字节数与 SHA-256 见
+[docs/releases/v1.1.0/V1.1.0-RELEASE-NOTES.md](docs/releases/v1.1.0/V1.1.0-RELEASE-NOTES.md)
 与 Release 附件 `SHA256SUMS.txt`。
 包内包含程序本体、内置 FFmpeg（LGPL 共享构建）、`README.md`、`LICENSE`、
 `THIRD_PARTY_NOTICES.txt`、`SOURCE-MANIFEST.csv`、`FFMPEG-SOURCE-OFFER.txt` 与
 `LICENSES\` 下的第三方许可全文（含 LGPL-2.0/2.1/3.0 与各组件许可原文）；
 不包含开发环境、测试产物、数据库或任何用户数据。
 
-已验证（2026-11-29，本开发机 Windows 11）：
+已验证（v1.1.0 发布 2026-12-18，本开发机 Windows 11）：
+
+- 发布前 9 项检查 + 正式 ZIP 独立验证 10 项全部通过（隔离数据目录启动、schema v5 初始化、
+  本地 FFmpeg 调用、后处理崩溃恢复、媒体库/历史一致性、多主播独立录制、窗口关闭退出码 0、
+  配置持久化、版本元数据一致），见 `02-Releases/Stable/v1.1.0/REPORT.md`；
+- 发布包 SHA-256 三方一致（本地 = `SHA256SUMS.txt` = GitHub API digest）；
+- 回归 713 passed / 0 failed / 0 skipped。
+
+已验证（v1.0.0 发布 2026-11-29）：
 
 - 打包程序全新解压启动、数据目录与数据库初始化、正常退出码 0；
 - 打包端到端（本地合成流）：添加房间 → 监控 → 自动录制 → 强杀 FFmpeg 续录 2 段 →
@@ -241,6 +256,16 @@ v1.0.0 正式发布包：`DouyinLiveRecorder-v1.0.0-win64.zip`，构建自
 历史版本（v0.4.x）的构建与验证记录保留在对应标签与 Release 说明中。
 
 ## 版本变更记录
+
+### 1.1.0（2026-12-18，正式发布）
+
+- 新增：13 种抖音入口统一识别与安全短链展开（≤5 跳、逐跳域名校验）；真实 App 分享短链 reflow 落地支持。
+- 新增：UI/UX 2.0 重设计（语义 Token 深浅主题、侧边栏多页面、状态胶囊、通知中心、任务实时指标）。
+- 新增：添加主播即入长期监控，重启后自动恢复。
+- 修复：录制历史先落库再释放房间并自动重试；TLS 证书校验；房间解析移出 GUI 线程；设置单事务保存。
+- 验证：713 passed / 0 failed / 0 skipped；发布结论 CONDITIONAL_PASS（4 项 NOT TESTED 如实保留）。
+- 完整变更与验证状态见 [CHANGELOG.md](CHANGELOG.md) 与
+  [v1.1.0 发布说明](docs/releases/v1.1.0/V1.1.0-RELEASE-NOTES.md)。
 
 ### 1.0.0（2026-11-29，正式发布）
 
