@@ -18,7 +18,7 @@
 | 数据库 | SQLite Schema V5 | `infrastructure/db.py` |
 | 核心链路 | 监控 → 自动录制 → 自动封装 → 历史/录制库/统计；另有 9 页桌面 UI、双主题、托盘 | 审计报告 §3 |
 | 真实直播证据 | v1.1.0 单房间 62 分钟闭环 PASS（独立复核哈希/解码/DB）；v1.1.1-rc.1 真实开播闭环 BLOCKED（等待授权房间开播） | `docs/audit/REAL_LIVE_SMOKE_TEST.md`、审计报告 §4 |
-| 自动化回归 | 714 passed / 0 failed / 0 skipped（2026-12-27 接管修复后连续两次全量：172.50s、176.71s） | `_audit/lead_audit_20261227/fix_pytest_full_run2.log`、`fix_pytest_full_run3.log` |
+| 自动化回归 | 714 passed / 0 failed / 0 skipped（2026-12-27 最终代码连续两次全量：242.64s、246.44s） | `_audit/lead_audit_20261227/fix_pytest_full_run4.log`、`fix_pytest_full_run5.log` |
 | 当前限制 | 真实多房间并发、24h 长稳、当前版本真实断网续录、升级/回滚/卸载、其他 DPI、安装器/自动更新未验证 | 路线图 §7 |
 
 ## 0Z. v1.1.0-rc.4 架构加固候选（2026-12-05，未转为正式版）

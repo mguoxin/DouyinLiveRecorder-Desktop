@@ -173,7 +173,7 @@ FFmpeg 录制与自动续录；内置 FFmpeg，解压即用。
 ```
 
 当前回归（714 项）：**714 passed / 0 failed / 0 skipped**（Windows 11，Python 3.12.16；
-2026-12-27 接管修复后连续两次完整全量运行：172.50s、176.71s；日志见 `_audit/lead_audit_20261227/`）。
+2026-12-27 接管修复后连续两次完整全量运行：242.64s、246.44s；日志见 `_audit/lead_audit_20261227/`）。
 此前 713 项运行出现过的 `test_multiple_rooms_record_independently` 时序型失败已通过修正测试同步方式消除（未削弱业务断言）。
 测试默认 `DLR_PARSER=mock`，不发起真实抖音请求；
 其中真实 FFmpeg 测试使用项目内置 FFmpeg 与本地生成媒体/本地限速 HTTP 流。
