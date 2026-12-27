@@ -3,7 +3,11 @@
 - 日期：2026-12-28（Asia/Shanghai）
 - 仓库：`C:\Users\kglpl\Desktop\DouyinLiveRecorder\01-Project\DouyinLiveRecorder-Desktop`
 - 分支：`develop/v1.2`（未推送远端）
-- P2 提交：`d7a122d`（封面数据链路与缓存）、`df94339`（UI 2.0 壳层、12 视图、三态主题）
+- P2 提交：
+  - `d7a122d`（封面数据链路与缓存）
+  - `df94339`（UI 2.0 壳层、12 视图、三态主题）
+  - `c487408`（修复 Windows 标题栏 Win32 句柄封送；移除关于页信息在刷新热路径的重复读取）
+- 本报告与候选对应源码提交：`c487408`（候选包已在该提交后重新构建）
 - P1 既有提交保持不变：`a8f8057`、`00b4232`、`e4e87ff`
 - 结论：**候选版本已构建并通过最终全量回归；尚未替换正式版、未发布、未推送。等待用户批准正式生产部署。**
 
@@ -14,9 +18,9 @@
 | 项目 | 结果 |
 |---|---|
 | 候选目录 | `C:\Users\kglpl\Desktop\DouyinLiveRecorder\02-Releases\Candidates\v1.2.0-rc.1\` |
-| 候选 ZIP | `DouyinLiveRecorder-v1.2.0-rc.1-win64.zip`，113,424,930 字节 |
-| ZIP SHA-256 | `EA19C65B55E39C4E7F25223C0FAE6E4050993A04CC5F33403E9873F7D34DECFA` |
-| 打包 EXE SHA-256 | `34A37F5CC453DF76517581817B0C359CCC7ACDD0B7B52C24413D48F6DFF6D34C`（6,023,465 字节） |
+| 候选 ZIP | `DouyinLiveRecorder-v1.2.0-rc.1-win64.zip`，113,425,788 字节 |
+| ZIP SHA-256 | `246EA7637620EE867F74E93121C2AA97B2DF2FB1122CAF0F08BD35E0A7CB2EE0` |
+| 打包 EXE SHA-256 | `33229A73C0C677BB0696816C7E808EB0647EF688E9D7DD28EC109E2D88448D7A`（6,024,037 字节） |
 | EXE 版本资源 | FileVersion `1.2.0.0`；ProductVersion `1.2.0-rc.1` |
 | ZIP 结构 | 431 个条目，顶层唯一目录 `DouyinLiveRecorder/`；**不含任何 `data/` 运行数据** |
 | 正式版 / 历史候选 | 未修改。复核 `v1.1.1-rc.2` ZIP SHA-256 仍为 `E1068644071984B612AEFAA9B72F33903FC23B349B1B1E98CE5E17FB146FA791`；未触碰 `v1.1.0`、`rc.1`、`rc.2` |
@@ -92,9 +96,12 @@
 
 ## 6. 业务逻辑保护和回归测试
 
-- 最终全量回归（提交 `df94339` 工作区，Python 3.12.16 / pytest 9.2.0 / PySide6 6.12.0）：**__TEST_RESULT__**（日志 `_audit/ui2_p2_20261227/final_full_tests.log`）。
+- 最终全量回归（提交 `c487408` 工作区；Python 3.12.16 / pytest 9.2.0 / PySide6 6.12.0）：**725 passed in 285.94s，stderr 0 字节，无崩溃/无挂起**（日志 `_audit/ui2_p2_20261227/final_full_tests_v3.log`、`.err`）。
 - 覆盖：应用启动/关闭、主播增删改与自动监控默认开启、监控状态机、自动录制与手动停止抑制/下播恢复、录制任务、分段与自动封装、录制历史、录制库、自动化规则、统计、日志、设置、备份恢复、解析契约、封面服务、主题三态、12 视图组件、UI 规范与性能预算等。
-- 关键回归修复：`test_app.py` 全量串跑曾因 `TaskManager.is_running()` 跨线程 future 等待挂起；改为无阻塞运行快照后 `test_task_manager.py + test_app.py` 55 项 67.16s 通过，最终全量回归无挂起。
+- 关键回归修复：
+  - `test_app.py` 全量串跑曾因 `TaskManager.is_running()` 跨线程 future 等待挂起；改为无阻塞运行快照后 `test_task_manager.py + test_app.py` 55 项 67.16s 通过。
+  - **全量回归中暴露并修复的原生崩溃**：首轮 `final_full_tests.log` 在 98% 时异常中止（`final_full_tests.err` 记录为原生访问冲突/Aborted），第二轮 `final_full_tests_v2.log` 在 `test_backup.py::test_application_startup_applies_restore` 的关闭阶段中止。定位到 `theme.apply_title_bar()` 通过 `ctypes.windll` 调用 `DwmSetWindowAttribute`/`SetWindowPos` 时**未声明 argtypes/restype**，在 64 位 Windows 上 `HWND` 被 ctypes 默认按 32 位 `c_int` 转换（截断/符号扩展），向系统传入无效窗口句柄，造成间歇性原生访问冲突；同时 `_refresh_postprocess_rows()` 在每次刷新时调用 `_about_info()->settings_service.load()`，使 UI 高频刷新路径存在不必要的同步设置读取。
+  - 修复（`c487408`）：`_title_bar_apis()` 使用 `ctypes.WinDLL` 显式声明 `HWND/DWORD/c_void_p/long`、`SetWindowPos` 的 `HWND/HWND/int×4/UINT` 原型；移除 `_refresh_postprocess_rows()` 内对关于页信息的刷新（仍保留进入“关于”页时刷新）。修复后定向组合 `test_backup + test_ui2_pages + test_ui_theme + test_ui_ux_v110` = 28 passed；随后全量回归 725 passed、stderr 0。两次失败日志均保留在审计目录，未删除证据。
 - 测试预期调整仅限 P1 v2 已批准的新色板/尺寸令牌（`test_ui_theme.py`、`test_ui_ux_v110.py`），未删减业务断言；新增 `test_cover_service.py`(7)、`test_ui2_pages.py`(3)。
 
 ### 风险与后续建议
@@ -106,7 +113,7 @@
 ## 7. 回滚说明
 
 - **不部署候选**：继续使用 v1.1.0 正式版；候选目录不影响现有安装。
-- **代码回滚（非破坏性）**：在 `develop/v1.2` 本地执行 `git revert df94339`（UI 2.0）与/或 `git revert d7a122d`（封面链路），再按需重新构建；不要 reset/force push。两个提交相对 P1 `e4e87ff` 可独立回退。
+- **代码回滚（非破坏性）**：在 `develop/v1.2` 本地依次 `git revert c487408`（标题栏/刷新修复）、`git revert df94339`（UI 2.0）、`git revert d7a122d`（封面链路），再按需重新构建；不要 reset/force push。三个提交相对 P1 `e4e87ff` 可分别回退。
 - **数据回滚**：本次无数据库 Schema 变更与数据迁移，无需回滚 SQL；如需清理运行缓存，仅可删除 `{data_dir}/cache/covers/`、`{data_dir}/cache/avatars/`、`{data_dir}/covers/recordings/`（用户明确要求前不主动删除）。
 - **候选包回退**：不替换正式版即可；候选 ZIP 独立存放于新目录 `v1.2.0-rc.1`，旧 `rc.1`/`rc.2` 未改动。
 
@@ -115,8 +122,9 @@
 - 视觉截图（12 视图 × 深浅 = 24 张 + 紧凑侧栏 1 张）：`_audit/ui2_p2_20261227/screens/`
 - DPI 真实窗口截图与日志：`_audit/ui2_p2_20261227/dpi/`、`dpi_verify.log`、`real_show_shot.log`
 - 封面真实探测/CDN 证据：`_audit/ui2_p2_20261227/cover_probe*.log`、`cover_probe_report.json`、`cdn_probe_report.json`
-- 全量回归日志：`_audit/ui2_p2_20261227/final_full_tests.log`（另有 `full_tests.log` 首轮 722 passed）
-- 构建日志：`_audit/ui2_p2_20261227/build_candidate.log`；候选 ZIP：`_audit/ui2_p2_20261227/candidate/` 与 `02-Releases/Candidates/v1.2.0-rc.1/`
+- 最终全量回归日志：`_audit/ui2_p2_20261227/final_full_tests_v3.log` / `.err`（725 passed in 285.94s）；失败与诊断证据保留：`final_full_tests.log/.err`、`final_full_tests_v2.log/.err`、`workflow_only.log/.err`、`backup_only.log/.err`
+- 构建日志：`_audit/ui2_p2_20261227/build_candidate_final.err`（最终 `c487408` 构建）；候选 ZIP：`_audit/ui2_p2_20261227/candidate/` 与 `02-Releases/Candidates/v1.2.0-rc.1/`；`_audit/ui2_p2_20261227/candidate/superseded_df94339_build/` 保留修复前首包（不用于交付，仅作审计证据）
+- 打包冒烟数据目录：`_audit/ui2_p2_20261227/smoke_packaged_final_data/data/logs/app.log`（`应用初始化，版本=1.2.0-rc.1`、使用包内 FFmpeg）
 - 截图脚本：`_audit/ui2_p2_20261227/capture_all_pages.py`、`dpi_verify.py`、`real_show_shot.py`、`smoke_app.py`
 
 > 说明：截图中的“演示主播/演示录制行”来自临时数据目录的视觉验收夹具，不代表真实主播、真实录制记录或真实直播封面；真实封面探测数据仅用于 CDN 与字段结构证据，未写入生产数据。
