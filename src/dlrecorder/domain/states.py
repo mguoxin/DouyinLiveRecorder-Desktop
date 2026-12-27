@@ -52,6 +52,12 @@ class RoomState:
     last_confirmed_state_at: Optional[float] = None
     # 最近一次成功解析得到的直播流地址；仅内存使用，不持久化。
     last_stream_url: Optional[str] = None
+    # 仅内存展示字段：标题、主播头像 URL、直播封面 URL（开播中才有效）。
+    title: str = ""
+    avatar_url: str = ""
+    cover_url: str = ""
+    # 本次连续开播首次被确认 LIVE 的时间戳；未开播为空。
+    live_detected_at: Optional[float] = None
     expire_threshold_s: float = 600.0
 
     @property
@@ -65,11 +71,18 @@ class RoomState:
         """按 V3.2.1 规则更新状态。"""
         self.last_parse_result = parse_result
         if parse_result == ParseResult.SUCCESS:
+            previous = self.last_confirmed_room_state
             self.last_parse_success_at = time.time()
             self.current_observation = status_value
             if status_value in KNOWN_STATUS_MAP:
                 self.last_confirmed_room_state = KNOWN_STATUS_MAP[status_value]
                 self.last_confirmed_state_at = time.time()
+                if status_value == 2:
+                    if previous != "LIVE" or self.live_detected_at is None:
+                        self.live_detected_at = self.last_confirmed_state_at
+                else:
+                    self.live_detected_at = None
+                    self.cover_url = ""
             # status 未知：不更新 last_confirmed_room_state / last_confirmed_state_at
         # 非 SUCCESS：仅更新 last_parse_result，不改变最后确认状态
 

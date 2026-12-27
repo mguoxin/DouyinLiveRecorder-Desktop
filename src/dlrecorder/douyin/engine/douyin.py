@@ -58,7 +58,11 @@ class StreamInfoMissingError(EngineError):
 
 @dataclass(frozen=True)
 class RoomSnapshot:
-    """一次成功解析得到的房间快照。"""
+    """一次成功解析得到的房间快照。
+
+    ``cover_url`` 仅表示直播间封面（开播中才使用）；``avatar_url`` 是主播头像，
+    两者语义严格分离，绝不用头像回填封面。
+    """
 
     status: int
     anchor_name: str
@@ -66,6 +70,56 @@ class RoomSnapshot:
     flv_url: Optional[str]
     hls_url: Optional[str]
     quality: str
+    cover_url: str = ""
+    avatar_url: str = ""
+
+
+def _first_url_from(value: object) -> str:
+    """从抖音常见的 ``{url_list:[...]}`` / 字符串结构里取首个 http(s) URL。"""
+    if isinstance(value, str):
+        text = value.strip()
+        return text if text.startswith(("http://", "https://")) else ""
+    if isinstance(value, dict):
+        urls = value.get("url_list")
+        if isinstance(urls, list):
+            for item in urls:
+                if isinstance(item, str) and item.strip().startswith(("http://", "https://")):
+                    return item.strip()
+    return ""
+
+
+def extract_room_cover_url(room_data: object) -> str:
+    """从房间对象读取直播封面 URL；字段缺失返回空串，不做任何猜测。"""
+    if not isinstance(room_data, dict):
+        return ""
+    for key in ("cover", "cover_url", "room_cover", "roomCover"):
+        url = _first_url_from(room_data.get(key))
+        if url:
+            return url
+    # 部分接口把封面放在 room_view_stats / pack_meta 等扩展结构里。
+    for key in ("room_view_stats", "pack_meta"):
+        nested = room_data.get(key)
+        if isinstance(nested, dict):
+            for sub in ("cover", "cover_url", "room_cover"):
+                url = _first_url_from(nested.get(sub))
+                if url:
+                    return url
+    return ""
+
+
+def extract_room_avatar_url(room_data: object) -> str:
+    """从房间对象读取主播头像 URL（独立于直播封面）。"""
+    if not isinstance(room_data, dict):
+        return ""
+    for owner_key in ("owner", "anchor", "user"):
+        owner = room_data.get(owner_key)
+        if isinstance(owner, dict):
+            for key in ("avatar_thumb", "avatar_medium", "avatar_larger", "avatar"):
+                url = _first_url_from(owner.get(key))
+                if url:
+                    return url
+    injected = _first_url_from(room_data.get("anchor_avatar_url"))
+    return injected
 
 
 def quality_index(quality: str) -> tuple[str, int]:
@@ -177,6 +231,14 @@ async def _fetch_room_data_async(
     user = data.get("user") or {}
     if isinstance(user, dict) and user.get("nickname"):
         room_data["anchor_name"] = user["nickname"]
+    if isinstance(user, dict):
+        avatar = (
+            _first_url_from(user.get("avatar_thumb"))
+            or _first_url_from(user.get("avatar_medium"))
+            or _first_url_from(user.get("avatar_larger"))
+        )
+        if avatar:
+            room_data["anchor_avatar_url"] = avatar
     if data.get("title"):
         room_data.setdefault("title", data["title"])
     return room_data
@@ -265,12 +327,17 @@ def parse_room_snapshot(
     status = room_data.get("status", 4)
     anchor = room_data.get("anchor_name") or ""
     title = room_data.get("title") or ""
+    avatar_url = extract_room_avatar_url(room_data)
     try:
         status = int(status)
     except (TypeError, ValueError):
         raise RoomUnavailableError(f"无法识别的直播状态: {status!r}") from None
+    cover_url = extract_room_cover_url(room_data) if status == 2 else ""
     if status != 2:
-        return RoomSnapshot(status, anchor, title, None, None, quality)
+        return RoomSnapshot(
+            status, anchor, title, None, None, quality,
+            cover_url="", avatar_url=avatar_url,
+        )
 
     if "stream_url" not in room_data:
         raise StreamInfoMissingError("直播中但接口未返回流地址（可能为 VR/特殊玩法）")
@@ -280,7 +347,10 @@ def parse_room_snapshot(
     )
     if not flv and not hls:
         raise StreamInfoMissingError("直播中但未取得可用流地址")
-    return RoomSnapshot(status, anchor, title, flv, hls, name)
+    return RoomSnapshot(
+        status, anchor, title, flv, hls, name,
+        cover_url=cover_url, avatar_url=avatar_url,
+    )
 
 
 __all__ = [

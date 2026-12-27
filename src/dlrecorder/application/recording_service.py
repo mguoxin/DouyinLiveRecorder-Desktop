@@ -214,10 +214,12 @@ class RecordingService(QObject):
         recover_interrupted: bool = True,
         process_registry: Optional[ProcessRegistry] = None,
         cleanup_orphans_on_start: bool = True,
+        cover_snapshot_provider: Optional[Callable[[int, int], None]] = None,
         parent: Optional[QObject] = None,
     ) -> None:
         super().__init__(parent)
         self._db = db
+        self._cover_snapshot_provider = cover_snapshot_provider
         self._output_dir = Path(output_dir)
         self._diagnostics_dir = (
             Path(diagnostics_dir) if diagnostics_dir is not None else None
@@ -595,6 +597,7 @@ class RecordingService(QObject):
             )
             return
 
+        self._notify_cover_snapshot(recording_id, room_id)
         command = self._command_builder(
             self._ffmpeg_path, stream_url, output_path
         )
@@ -797,6 +800,21 @@ class RecordingService(QObject):
                     )
 
     # ---------- 自动续录 ----------
+    def _notify_cover_snapshot(self, recording_id: int, room_id: int) -> None:
+        """异步通知封面快照器；任何异常都不得影响录制启动。"""
+        provider = self._cover_snapshot_provider
+        if provider is None:
+            return
+        try:
+            provider(int(recording_id), int(room_id))
+        except Exception:  # noqa: BLE001
+            logger.warning(
+                "请求历史封面快照失败 recording_id=%s room_id=%s",
+                recording_id,
+                room_id,
+                exc_info=True,
+            )
+
     def _has_retry_budget(self, active: _ActiveRecording) -> bool:
         return (
             self._stream_resolver is not None
@@ -1029,6 +1047,7 @@ class RecordingService(QObject):
             self._after_failed_attempt(active, f"创建录制记录失败: {e}")
             return
 
+        self._notify_cover_snapshot(recording_id, active.room_id)
         try:
             command = self._command_builder(self._ffmpeg_path, stream_url, output_path)
             process = FFmpegProcess(

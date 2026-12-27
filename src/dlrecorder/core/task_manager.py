@@ -73,6 +73,10 @@ def snapshot_state(state: RoomState) -> dict:
         "last_confirmed_state_at": state.last_confirmed_state_at,
         "state_expired": state.state_expired,
         "last_stream_url": state.last_stream_url,
+        "title": state.title,
+        "avatar_url": state.avatar_url,
+        "cover_url": state.cover_url,
+        "live_detected_at": state.live_detected_at,
     }
 
 
@@ -98,6 +102,10 @@ class MonitorWorker(QThread):
         # 仅事件循环线程可读写任务注册表；停止事件随注册记录一起清理。
         self._tasks: dict[int, _TaskRegistration] = {}
         self._state_lock = threading.Lock()
+        # 事件循环线程维护的“运行中房间”快照，供 GUI 线程无阻塞只读查询，
+        # 避免 UI 刷新依赖跨线程 future 往返（事件循环繁忙/唤醒异常时卡住界面）。
+        self._running_tasks: dict[int, str] = {}
+        self._running_lock = threading.Lock()
         self._loop_ready = threading.Event()
         self._shutdown_event = threading.Event()
         # 执行器工作线程不访问数据库；数据库写入只发生在事件循环线程。
@@ -219,6 +227,8 @@ class MonitorWorker(QThread):
             stop_event=stop_evt,
             session_id=session_id,
         )
+        with self._running_lock:
+            self._running_tasks[room.id] = task_id
         task.add_done_callback(
             lambda done, rid=room.id, tid=task_id: self._on_task_done(rid, tid, done)
         )
@@ -287,6 +297,14 @@ class MonitorWorker(QThread):
                         if detail.result == ParseResult.SUCCESS:
                             # 成功解析时同步流地址；失败时保留最后一次已知地址。
                             room.state.last_stream_url = detail.stream_url
+                            room.state.title = getattr(detail, "title", "") or room.state.title
+                            avatar_url = getattr(detail, "avatar_url", "") or ""
+                            if avatar_url:
+                                room.state.avatar_url = avatar_url
+                            if detail.status == 2:
+                                room.state.cover_url = getattr(detail, "cover_url", "") or ""
+                            else:
+                                room.state.cover_url = ""
                         snap = snapshot_state(room.state)
                     anchor_name = (getattr(detail, "anchor_name", "") or "").strip()
                     if anchor_name:
@@ -324,6 +342,9 @@ class MonitorWorker(QThread):
             logger.exception("监控任务异常退出 room_id=%s", room.id)
             self.task_error.emit(room.id, str(e))
         finally:
+            with self._running_lock:
+                if self._running_tasks.get(room.id) == task_id:
+                    self._running_tasks.pop(room.id, None)
             if session_id is not None and session_ender is not None:
                 try:
                     # 每个任务只结束自己绑定的 Session；数据库层保证幂等。
@@ -333,6 +354,9 @@ class MonitorWorker(QThread):
                     self.task_error.emit(room.id, f"结束监控 Session 失败: {e}")
             current = self._tasks.get(room.id)
             if current is not None and current.task_id == task_id:
+                with self._running_lock:
+                    if self._running_tasks.get(room.id) == task_id:
+                        self._running_tasks.pop(room.id, None)
                 # 被新任务替换的旧任务不再发送房间级停止状态。
                 self.task_stopped.emit(room.id)
 
@@ -342,6 +366,9 @@ class MonitorWorker(QThread):
         current = self._tasks.get(room_id)
         if current is not None and current.task_id == task_id:
             self._tasks.pop(room_id, None)
+        with self._running_lock:
+            if self._running_tasks.get(room_id) == task_id:
+                self._running_tasks.pop(room_id, None)
         if not task.cancelled():
             # 读取异常以避免未消费异常告警；异常已在监控循环中上报。
             task.exception()
@@ -356,10 +383,14 @@ class MonitorWorker(QThread):
         current = self._tasks.get(room_id)
         if current is not None and not current.task.done():
             current.stop_event.set()
+            with self._running_lock:
+                if self._running_tasks.get(room_id) == current.task_id:
+                    self._running_tasks.pop(room_id, None)
             # 仅取消尚未开始的在途请求；已开始的请求自然结束后循环退出判断。
             self._http.cancel_token(current.active_token)
 
     def is_running(self, room_id: int) -> bool:
+        """无阻塞读取任务运行状态；由事件循环线程维护的线程安全快照提供。"""
         if (
             not self._loop_ready.is_set()
             or self._loop is None
@@ -367,20 +398,8 @@ class MonitorWorker(QThread):
         ):
             # 关闭已开始：事件循环正在收尾，不再发起查询，避免 UI 线程等待超时。
             return False
-        future = asyncio.run_coroutine_threadsafe(
-            self._is_running(room_id), self._loop
-        )
-        try:
-            return future.result(timeout=5.0)
-        except TimeoutError:
-            # 循环无响应或正在退出：按“未运行”处理，避免异常冒泡到 Qt 槽。
-            logger.warning(
-                "监控线程 5s 内未响应状态查询，按未运行处理 room_id=%s", room_id
-            )
-            return False
-        except Exception:  # noqa: BLE001 - 循环已关闭等情况
-            logger.debug("查询监控状态失败 room_id=%s", room_id, exc_info=True)
-            return False
+        with self._running_lock:
+            return int(room_id) in self._running_tasks
 
     def current_session_id(self, room_id: int) -> Optional[int]:
         """返回房间当前监控任务绑定的 Session ID（只读快照，线程安全）。

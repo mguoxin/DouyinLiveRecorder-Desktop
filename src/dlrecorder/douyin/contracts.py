@@ -121,4 +121,7 @@ def validate_parse_detail(
         status=status,
         stream_url=stream_url,
         anchor_name=getattr(detail, "anchor_name", ""),
+        title=getattr(detail, "title", ""),
+        cover_url=getattr(detail, "cover_url", ""),
+        avatar_url=getattr(detail, "avatar_url", ""),
     )

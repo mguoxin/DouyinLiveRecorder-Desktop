@@ -19,6 +19,7 @@ from ..domain.states import ParseResult, classify_response
 from ..infrastructure.credential_store import CredentialError
 from ..infrastructure.http_client import HttpClient, HttpResponse
 from .contracts import ContractViolation, validate_room
+from .engine.douyin import extract_room_avatar_url, extract_room_cover_url
 
 logger = logging.getLogger(__name__)
 
@@ -36,6 +37,10 @@ class ParseDetail:
     stream_url: Optional[str] = None
     # 公开主播昵称（来自直播接口 user.nickname）；仅用于展示与昵称更新。
     anchor_name: str = ""
+    # 直播间标题 / 直播封面 / 主播头像；旧解析器与旧测试默认空，不强制提供。
+    title: str = ""
+    cover_url: str = ""
+    avatar_url: str = ""
 
 
 @dataclass(frozen=True)
@@ -328,6 +333,10 @@ class RealDouyinParser(DouyinParser):
             result=ParseResult.SUCCESS,
             status=snapshot.status,
             stream_url=_extract_room_stream_url(room),
+            anchor_name=str(room.get("anchor_name") or (room.get("owner") or {}).get("nickname") or ""),
+            title=snapshot.title or str(room.get("title") or ""),
+            cover_url=extract_room_cover_url(room) if snapshot.status == 2 else "",
+            avatar_url=extract_room_avatar_url(room),
         )
 
 

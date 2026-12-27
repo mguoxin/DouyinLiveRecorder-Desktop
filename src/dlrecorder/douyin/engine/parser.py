@@ -311,6 +311,9 @@ class EngineDouyinParser(DouyinParser):
             status=snapshot.status,
             stream_url=stream_url,
             anchor_name=snapshot.anchor_name,
+            title=getattr(snapshot, "title", ""),
+            cover_url=getattr(snapshot, "cover_url", "") if snapshot.status == 2 else "",
+            avatar_url=getattr(snapshot, "avatar_url", ""),
         )
 
     def _try_fallback(self, web_rid: str, cause: Exception) -> Optional[ParseDetail]:
