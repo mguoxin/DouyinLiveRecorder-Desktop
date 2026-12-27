@@ -1460,6 +1460,38 @@ def install_chinese_translations(app: QApplication) -> None:
         logger.debug("未找到 Qt 中文翻译，使用默认文案")
 
 
+def _title_bar_apis():
+    """显式声明 Win32 原型：64 位下 HWND 必须按指针宽度传递。
+
+    未设置 argtypes 时 ctypes 默认把 Python int 转成 32 位 c_int，HWND 被截断
+    或符号扩展后会向 user32/dwmapi 传入无效句柄，可能触发原生访问冲突。
+    """
+    from ctypes import wintypes
+
+    dwmapi = ctypes.WinDLL("dwmapi", use_last_error=True)
+    set_attribute = dwmapi.DwmSetWindowAttribute
+    set_attribute.argtypes = [
+        wintypes.HWND,
+        wintypes.DWORD,
+        ctypes.c_void_p,
+        wintypes.DWORD,
+    ]
+    set_attribute.restype = ctypes.c_long
+    user32 = ctypes.WinDLL("user32", use_last_error=True)
+    set_window_pos = user32.SetWindowPos
+    set_window_pos.argtypes = [
+        wintypes.HWND,
+        wintypes.HWND,
+        ctypes.c_int,
+        ctypes.c_int,
+        ctypes.c_int,
+        ctypes.c_int,
+        wintypes.UINT,
+    ]
+    set_window_pos.restype = wintypes.BOOL
+    return set_attribute, set_window_pos
+
+
 def apply_title_bar(widget: QWidget, dark: bool) -> None:
     """让 Windows 原生标题栏跟随深浅主题（尽力而为，不影响功能）。"""
     if sys.platform != "win32":
@@ -1468,10 +1500,11 @@ def apply_title_bar(widget: QWidget, dark: bool) -> None:
         hwnd = int(widget.winId())
         if not hwnd:
             return
+        set_attribute, set_window_pos = _title_bar_apis()
         value = ctypes.c_int(1 if dark else 0)
         applied = False
         for attribute in (20, 19):  # DWMWA_USE_IMMERSIVE_DARK_MODE / 旧版
-            result = ctypes.windll.dwmapi.DwmSetWindowAttribute(
+            result = set_attribute(
                 hwnd, attribute, ctypes.byref(value), ctypes.sizeof(value)
             )
             if result == 0:
@@ -1481,12 +1514,10 @@ def apply_title_bar(widget: QWidget, dark: bool) -> None:
             return
         # 已显示的窗口需触发非客户区重绘，否则标题栏颜色不会立即更新。
         flags = 0x0001 | 0x0002 | 0x0004 | 0x0010 | 0x0020  # FRAMECHANGED
-        ctypes.windll.user32.SetWindowPos(hwnd, 0, 0, 0, 0, 0, flags)
+        set_window_pos(hwnd, None, 0, 0, 0, 0, flags)
         # Windows 11 的窗口边框也跟随主题；不支持时忽略返回值。
         border = ctypes.c_int(0x191412 if dark else -1)  # COLORREF (chrome #121419)
-        ctypes.windll.dwmapi.DwmSetWindowAttribute(
-            hwnd, 34, ctypes.byref(border), ctypes.sizeof(border)
-        )
+        set_attribute(hwnd, 34, ctypes.byref(border), ctypes.sizeof(border))
     except Exception:  # noqa: BLE001 - 标题栏美化失败不应影响窗口
         logger.debug("设置标题栏深色模式失败", exc_info=True)
 

@@ -1989,7 +1989,6 @@ class MainWindow(QMainWindow):
             )
         self.postprocess_page.set_rows(rows)
         self.tasks_page.set_postprocess_rows(rows)
-        self.about_page.set_info(self._about_info())
 
     def _on_recording_cover_ready(self, recording_id: int, path: str) -> None:
         """历史封面快照就绪：若历史页可见则刷新封面列，不阻塞录制与其它页面。"""
