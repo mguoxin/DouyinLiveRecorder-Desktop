@@ -14,7 +14,7 @@ from pathlib import Path
 from typing import Optional
 
 import shiboken6
-from PySide6.QtCore import QObject, QPointF, QRectF, QSize, Qt, QTimer, Signal
+from PySide6.QtCore import QEvent, QObject, QPointF, QRect, QRectF, QSize, Qt, QTimer, Signal
 from PySide6.QtGui import QColor, QFont, QPainter, QPen
 from PySide6.QtWidgets import (
     QAbstractButton,
@@ -34,6 +34,7 @@ from PySide6.QtWidgets import (
     QPlainTextEdit,
     QPushButton,
     QScrollArea,
+    QSizePolicy,
     QSpinBox,
     QStyle,
     QStyledItemDelegate,
@@ -2853,6 +2854,33 @@ class SettingsDialog(ThemedDialog):
 # ---------------------------------------------------------------------------
 # 空状态
 # ---------------------------------------------------------------------------
+def sync_wrapped_label_height(
+    label: QLabel, max_width: int, horizontal_margins: int
+) -> None:
+    """为自动换行说明文字预留真实换行高度。
+
+    高 DPI 下中文字体会在固定宽度内折成多行；若 QLabel 以 ``AlignHCenter``
+    直接加入 QVBoxLayout，布局只按单行 sizeHint 分配高度，第二行会被下方按钮
+    遮挡。这里按当前字体度量计算包含换行的真实高度，并把宽度限制在
+    ``max_width`` 内，保证说明文字始终完整可见。
+    """
+    parent_width = label.parentWidget().width() if label.parentWidget() is not None else 0
+    available = parent_width - horizontal_margins if parent_width > 0 else max_width
+    target = max(160, min(max_width, available))
+    if (
+        label.minimumWidth() != target
+        or label.maximumWidth() != target
+    ):
+        label.setFixedWidth(target)
+    metrics = label.fontMetrics()
+    needed = metrics.boundingRect(
+        QRect(0, 0, target, 0), Qt.TextFlag.TextWordWrap, label.text()
+    ).height()
+    height = max(needed, metrics.lineSpacing()) + 4
+    if label.minimumHeight() != height:
+        label.setMinimumHeight(height)
+
+
 class EmptyState(QWidget):
     """列表为空时的引导视图。"""
 
@@ -2906,8 +2934,19 @@ class EmptyState(QWidget):
         self.text_label.setObjectName("EmptyText")
         self.text_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
         self.text_label.setWordWrap(True)
-        self.text_label.setMaximumWidth(460)
-        layout.addWidget(self.text_label, 0, Qt.AlignmentFlag.AlignHCenter)
+        # 固定宽度 + 真实换行高度：避免高 DPI 下说明文字被按钮遮挡。
+        # 不用“带对齐标志加入 QVBoxLayout”，该写法不按 heightForWidth 分配高度。
+        self.text_label.setFixedWidth(460)
+        self.text_label.setSizePolicy(
+            QSizePolicy.Policy.Fixed, QSizePolicy.Policy.Minimum
+        )
+        text_row = QHBoxLayout()
+        text_row.setContentsMargins(0, 0, 0, 0)
+        text_row.setSpacing(0)
+        text_row.addStretch(1)
+        text_row.addWidget(self.text_label)
+        text_row.addStretch(1)
+        layout.addLayout(text_row)
 
         self.action_button = QPushButton(action_text)
         self.action_button.setProperty("variant", "primary")
@@ -2924,7 +2963,28 @@ class EmptyState(QWidget):
         if not compact:
             layout.addStretch(1)
 
+        self._sync_text_layout()
         self.set_theme_tokens(LIGHT)
+
+    def _sync_text_layout(self) -> None:
+        sync_wrapped_label_height(
+            self.text_label,
+            max_width=460,
+            horizontal_margins=36 if self._compact else 64,
+        )
+
+    def resizeEvent(self, event) -> None:  # noqa: N802 - Qt 命名
+        super().resizeEvent(event)
+        self._sync_text_layout()
+
+    def showEvent(self, event) -> None:  # noqa: N802 - Qt 命名
+        super().showEvent(event)
+        self._sync_text_layout()
+
+    def changeEvent(self, event) -> None:  # noqa: N802 - Qt 命名
+        super().changeEvent(event)
+        if event.type() in (QEvent.Type.FontChange, QEvent.Type.StyleChange):
+            self._sync_text_layout()
 
     def set_theme_tokens(self, tokens: ThemeTokens) -> None:
         self._tokens = tokens
@@ -2932,3 +2992,4 @@ class EmptyState(QWidget):
         self.icon_label.setPixmap(icons.pixmap(self._icon_name, tokens.accent_fg, size))
         if self._action_text:
             self.action_button.setIcon(icons.icon(self._action_icon, "#FFFFFF", 16))
+        self._sync_text_layout()

@@ -616,11 +616,31 @@ def test_multiple_rooms_record_independently(tmp_path, qt_app):
         # 仅让 multi-2 下播：其录制停止，其余两位继续。
         offline_room = next(r for r in rooms if r.web_rid == "multi-2")
         application.parser.set_response("multi-2", ParseResult.SUCCESS, 4)
+        # recording_finished 由录制线程发射、经 Qt 队列投递到主线程；
+        # 必须等“活动状态释放 + 完成信号已投递”两者都成立后再断言，
+        # 否则会在信号尚未入队处理时误报失败（测试同步竞态，非产品行为）。
         _wait_for(
-            lambda: not application.recording.is_recording(offline_room.id),
+            lambda: (
+                not application.recording.is_recording(offline_room.id)
+                and any(
+                    item["room_id"] == offline_room.id
+                    and item.get("scope") == "segment"
+                    for item in finished
+                )
+            ),
             timeout=8.0,
         )
-        assert any(item["room_id"] == offline_room.id for item in finished)
+        offline_segments = [
+            item
+            for item in finished
+            if item["room_id"] == offline_room.id
+            and item.get("scope") == "segment"
+        ]
+        assert len(offline_segments) == 1, "单个下播事件只能产生一次分段完成记录"
+        assert offline_segments[0]["status"] == "completed"
+        assert offline_segments[0]["recording_id"] is not None
+        assert Path(offline_segments[0]["file_path"]).is_file()
+        assert offline_segments[0]["file_size"] and offline_segments[0]["file_size"] > 0
         for room in rooms:
             if room.id != offline_room.id:
                 assert application.recording.is_recording(room.id)

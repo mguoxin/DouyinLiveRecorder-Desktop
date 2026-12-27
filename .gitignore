@@ -26,6 +26,9 @@ _test_artifacts/
 # 本地探测环境
 _probe_gui/
 
+# 本地环境变量（可能包含凭据，禁止入库）
+.env
+
 # 日志与临时文件
 *.log
 *.tmp

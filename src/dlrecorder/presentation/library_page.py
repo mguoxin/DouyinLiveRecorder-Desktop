@@ -7,7 +7,7 @@ from datetime import datetime
 from pathlib import Path
 from typing import Optional
 
-from PySide6.QtCore import Qt, QUrl, Signal
+from PySide6.QtCore import QEvent, Qt, QUrl, Signal
 from PySide6.QtGui import QColor, QDesktopServices, QPixmap
 from PySide6.QtWidgets import (
     QAbstractItemView,
@@ -58,6 +58,7 @@ from .widgets import (
     ask_confirm,
     show_info,
     show_warning,
+    sync_wrapped_label_height,
 )
 
 logger = logging.getLogger(__name__)
@@ -1290,6 +1291,10 @@ class _LibraryEmpty(QWidget):
         self.text_label.setObjectName("EmptyText")
         self.text_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
         self.text_label.setWordWrap(True)
+        self.text_label.setFixedWidth(460)
+        self.text_label.setSizePolicy(
+            QSizePolicy.Policy.Fixed, QSizePolicy.Policy.Minimum
+        )
         layout.addWidget(self.text_label)
         self.action_button = QPushButton("刷新列表")
         self.action_button.setProperty("variant", "secondary")
@@ -1302,14 +1307,33 @@ class _LibraryEmpty(QWidget):
         layout.addSpacing(4)
         layout.addLayout(row)
         layout.addStretch(1)
+        self._sync_text_layout()
         self.set_theme_tokens(LIGHT)
+
+    def _sync_text_layout(self) -> None:
+        sync_wrapped_label_height(self.text_label, max_width=460, horizontal_margins=48)
+
+    def resizeEvent(self, event) -> None:  # noqa: N802 - Qt 命名
+        super().resizeEvent(event)
+        self._sync_text_layout()
+
+    def showEvent(self, event) -> None:  # noqa: N802 - Qt 命名
+        super().showEvent(event)
+        self._sync_text_layout()
+
+    def changeEvent(self, event) -> None:  # noqa: N802 - Qt 命名
+        super().changeEvent(event)
+        if event.type() in (QEvent.Type.FontChange, QEvent.Type.StyleChange):
+            self._sync_text_layout()
 
     def set_text(self, title: str, text: str, action_text: str) -> None:
         self.title_label.setText(title)
         self.text_label.setText(text)
         self.action_button.setText(action_text)
+        self._sync_text_layout()
 
     def set_theme_tokens(self, tokens: ThemeTokens) -> None:
         self._tokens = tokens
         self.icon_label.setPixmap(icons.pixmap("library", tokens.accent_fg, 26))
         self.action_button.setIcon(icons.icon("refresh", tokens.text_secondary, 15))
+        self._sync_text_layout()

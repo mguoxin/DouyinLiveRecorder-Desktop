@@ -522,3 +522,39 @@ def test_settings_sections_and_version_info(tmp_path, qt_app):
     assert labels.index("运行环境与版本") < labels.index("诊断与数据安全")
     keys = [key for key, _label, _icon in SettingsPage.SECTION_SPECS]
     assert len(keys) == len(set(keys))
+
+
+# ---------------------------------------------------------------------------
+# 空状态：高 DPI 换行说明文字不得被操作按钮遮挡（L-03 回归）
+# ---------------------------------------------------------------------------
+def test_empty_state_wrapped_text_not_clipped_by_action_button(qt_app):
+    """大字号导致说明文字折行时，说明标签必须完整位于主按钮上方。"""
+    from dlrecorder.presentation.widgets import EmptyState
+
+    state = EmptyState(
+        "当前没有录制任务",
+        "在主播管理页开始录制后，这里会显示实时写入状态、速度与文件。" * 3,
+        action_text="前往主播管理",
+        action_icon="rooms",
+        icon_name="record",
+    )
+    # 不依赖 setFont：完整套件运行时 QApplication 样式表会覆盖控件字体；
+    # 用足够长的文案保证在 460px 内必然折成多行（与 DPI 无关）。
+    state.resize(1000, 620)
+    state.show()
+    qt_app.processEvents()
+    try:
+        label = state.text_label
+        button = state.action_button
+        metrics = label.fontMetrics()
+        needed = metrics.boundingRect(
+            0, 0, label.width(), 0, int(Qt.TextFlag.TextWordWrap), label.text()
+        ).height()
+        assert needed > metrics.lineSpacing() * 1.5, "前置条件：文字必须折成多行"
+        assert label.height() >= needed
+        label_bottom = label.mapTo(state, label.rect().bottomLeft()).y()
+        button_top = button.mapTo(state, button.rect().topLeft()).y()
+        assert label_bottom < button_top, "说明文字被下方按钮遮挡/重叠"
+    finally:
+        state.close()
+        state.deleteLater()

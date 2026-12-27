@@ -4,6 +4,33 @@
 
 > 约定：`候选` 表示代码与构建已存在但尚未创建标签或正式发布；候选版本的“已验证/未验证”状态以对应验收报告为准。
 
+## [1.1.1-rc.2] - 候选（2026-12-27）
+
+> 接管审计后的稳定化候选：仅本地构建与验证，未创建标签、未发布，不覆盖 v1.1.1-rc.1 及任何正式资产。
+
+### 修复
+
+- 全量回归时序闪烁（审计 L-02 / 原 KI-01）：`tests/test_v110_workflow.py::test_multiple_rooms_record_independently`
+  改为同时等待“活动状态释放”与“`recording_finished` 分段完成信号到达”，并加强断言为
+  “下播房间恰好产生 1 条分段完成记录、状态 completed、文件存在且非空”。不削弱业务断言；
+  源码顺序本身正确（先落库并释放活动状态，再发信号），原交接文档中“emit 先于 pop”的静态根因描述有误。
+- 高 DPI 下空状态说明文字被按钮遮挡（审计 L-03）：`EmptyState` 与 `_LibraryEmpty` 按字体度量预留
+  换行高度并限制说明宽度（`widgets.sync_wrapped_label_height`）；新增回归测试
+  `test_empty_state_wrapped_text_not_clipped_by_action_button`。
+- 文档口径更正（审计 L-08/L-09）：README 测试口径改为可复现事实；`docs/PROJECT_STATUS.md` 顶部
+  增加 2026-12-27 当前基线并注明旧章节为历史档案；`.gitignore` 增加 `.env`。
+
+### 文档
+
+- 新增 `docs/audit/LEAD_TAKEOVER_AUDIT_20261227.md`（独立接管审计）与 `docs/audit/LEAD_ROADMAP_20261227.md`（路线图）。
+- 更正交接档案两处描述：KI-01 实为测试同步竞态（见上）；解析层存在第二条数据源
+  （`EngineDouyinParser(fallback=RealDouyinParser)`，公开页 React Flight 回退），非“无第二数据源”。
+
+### 测试
+
+- 全量 714 项：**714 passed / 0 failed / 0 skipped**，连续两次独立运行（172.50s、176.71s）。
+- 真实开播闭环仍为 **BLOCKED**（两个授权房间未开播）；不冒充实测，待开播时按 `docs/audit/REAL_LIVE_SMOKE_TEST.md` 补验。
+
 ## [1.1.1-rc.1] - 候选（2026-12-22）
 
 > 参赛前第二阶段针对性修复候选：仅本地构建与验证，未创建标签、未发布、未覆盖任何已发布资产。
