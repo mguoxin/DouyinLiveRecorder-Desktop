@@ -54,17 +54,17 @@ def _alpha_at(image: QImage, logical_x: float, logical_y: float) -> int:
 # 设计系统与品牌图标
 # ---------------------------------------------------------------------------
 def test_design_system_tokens_are_blue_fluent_scales():
-    assert LAYOUT.SIDEBAR_WIDTH == 224
-    assert LAYOUT.TOPBAR_HEIGHT == 54
-    assert LAYOUT.CONTROL_HEIGHT == 34
+    assert LAYOUT.SIDEBAR_WIDTH == 212
+    assert LAYOUT.TOPBAR_HEIGHT == 44
+    assert LAYOUT.CONTROL_HEIGHT == 32
     assert SPACE.SM < SPACE.MD < SPACE.LG < SPACE.XL
     assert RADIUS.SM < RADIUS.MD < RADIUS.LG < RADIUS.PILL
     assert SHADOW.CARD_BLUR > 0 and SHADOW.DIALOG_BLUR > SHADOW.CARD_BLUR
-    # 品牌强调色统一为蓝色，深色/浅色均不再使用旧紫色。
-    assert DARK.accent.lower() == "#3b82f6"
-    assert LIGHT.accent.lower() == "#2563eb"
-    assert DARK.bg.lower() == "#0f141b"
-    assert LIGHT.bg.lower() == "#f5f7fa"
+    # UI 2.0 v2 强调色保持蓝色语义，深色/浅色均不再使用旧紫色。
+    assert DARK.accent.lower() == "#3b7bef"
+    assert LIGHT.accent.lower() == "#2f6fe4"
+    assert DARK.bg.lower() == "#0f1115"
+    assert LIGHT.bg.lower() == "#f4f5f7"
     assert LIGHT.surface.lower() == "#ffffff"
     for token in (DARK, LIGHT):
         assert token.success and token.warning and token.danger and token.info

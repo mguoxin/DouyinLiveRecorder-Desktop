@@ -48,6 +48,9 @@ def _clear_layout(layout) -> None:
         item = layout.takeAt(0)
         widget = item.widget()
         if widget is not None:
+            # 立即脱离父级，避免 deleteLater 尚未派发时新旧内容重叠绘制。
+            widget.hide()
+            widget.setParent(None)
             widget.deleteLater()
         else:
             child = item.layout()
@@ -82,8 +85,8 @@ class OverviewPage(QWidget):
         self._disk_summary = ""
 
         layout = QVBoxLayout(self)
-        layout.setContentsMargins(16, 10, 16, 8)
-        layout.setSpacing(7)
+        layout.setContentsMargins(26, 22, 26, 34)
+        layout.setSpacing(10)
 
         self.btn_add = QPushButton("添加主播")
         self.btn_add.setProperty("variant", "primary")
@@ -269,9 +272,10 @@ class OverviewPage(QWidget):
 
         self.btn_add.clicked.connect(self.add_room_requested.emit)
         self.btn_open_dir.clicked.connect(self.open_dir_requested.emit)
-        self.btn_tasks.clicked.connect(lambda: self.navigate_requested.emit(2))
-        self.btn_history.clicked.connect(lambda: self.navigate_requested.emit(3))
-        self.btn_logs.clicked.connect(lambda: self.navigate_requested.emit(7))
+        # v2 页面索引：录制任务=3、录制历史=4、运行日志=9
+        self.btn_tasks.clicked.connect(lambda: self.navigate_requested.emit(3))
+        self.btn_history.clicked.connect(lambda: self.navigate_requested.emit(4))
+        self.btn_logs.clicked.connect(lambda: self.navigate_requested.emit(9))
 
         self._render_tasks()
         self._render_recent()
@@ -546,7 +550,7 @@ class OverviewPage(QWidget):
                 self._empty_row(
                     "还没有录制记录",
                     "查看录制历史",
-                    3,
+                    4,
                     "history",
                 )
             )

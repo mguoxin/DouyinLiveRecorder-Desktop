@@ -1,8 +1,11 @@
 """外观主题：设计令牌、QSS/QPalette 应用与系统主题跟随。
 
-UI 2.0 在既有「方案 A」深蓝黑 + 紫蓝强调色基础上，补全语义 Token、
-统一字号/间距/圆角规范并重写整套 QSS。所有页面、弹窗、菜单、表格、
-图表与自绘控件都只引用语义 Token，不在控件内写死主题色。
+UI 2.0 v2「简洁现代桌面管理应用」采用中性灰阶 + 少量语义色：
+- 深色首启：bg #0F1115 / surface #171A20 / accent #3B7BEF；
+- 浅色：bg #F4F5F7 / surface #FFFFFF / accent #2F6FE4；
+- 首启默认深色、手动选择后锁定、选择跟随系统才响应 Windows 主题变化。
+
+所有页面、弹窗、菜单、表格、图表与自绘控件都只引用语义 Token，不在控件内写死主题色。
 
 只影响 GUI 呈现，不触碰录制、解析、监控与数据库业务逻辑。
 主题偏好保存在既有 settings 表的 ``appearance.theme`` 键中。
@@ -43,7 +46,7 @@ MODE_LABELS = {
     MODE_LIGHT: "浅色",
     MODE_DARK: "深色",
 }
-# 产品默认深色（方案 B：蓝调 Fluent），仅在用户从未选择过主题时生效。
+# 产品默认深色（v2 中性灰阶），仅在用户从未选择过主题时生效。
 DEFAULT_MODE = MODE_DARK
 
 UI_FONT_FAMILY = "Microsoft YaHei UI"
@@ -105,19 +108,19 @@ SHADOW = Shadow()
 class Layout:
     """布局常量：侧边栏、顶栏、页面边距与常用尺寸。"""
 
-    SIDEBAR_WIDTH: int = 224
+    SIDEBAR_WIDTH: int = 212
     SIDEBAR_COLLAPSED_WIDTH: int = 64
-    TOPBAR_HEIGHT: int = 54
+    TOPBAR_HEIGHT: int = 44
     STATUS_HEIGHT: int = 28
-    PAGE_MARGIN_X: int = 24
+    PAGE_MARGIN_X: int = 26
     PAGE_MARGIN_COMPACT_X: int = 16
-    PAGE_MARGIN_TOP: int = 18
-    PAGE_MARGIN_BOTTOM: int = 16
-    CARD_RADIUS: int = 10
+    PAGE_MARGIN_TOP: int = 22
+    PAGE_MARGIN_BOTTOM: int = 34
+    CARD_RADIUS: int = 11
     CONTROL_RADIUS: int = 8
-    CONTROL_HEIGHT: int = 34
+    CONTROL_HEIGHT: int = 32
     ROW_HEIGHT: int = 48
-    HEADER_HEIGHT: int = 40
+    HEADER_HEIGHT: int = 36
     COMPACT_BREAKPOINT: int = 1100
 
 
@@ -128,15 +131,15 @@ LAYOUT = Layout()
 class Typography:
     """字体层级（QSS 使用像素，Python 侧保留同一组数值便于自绘控件）。"""
 
-    PAGE_TITLE: int = 22
-    PAGE_SUBTITLE: int = 13
+    PAGE_TITLE: int = 20
+    PAGE_SUBTITLE: int = 12
     SECTION_TITLE: int = 14
     CARD_TITLE: int = 13
     BODY: int = 13
     CAPTION: int = 11
     TABLE: int = 12
     TABLE_HEADER: int = 11
-    METRIC: int = 24
+    METRIC: int = 22
     EYEBROW: int = 10
 
 
@@ -182,78 +185,78 @@ class ThemeTokens:
     chart_5: str
 
 
-# 方案 B：蓝调 Fluent（深色）——中性蓝灰底 + Windows 蓝品牌强调色。
+# v2 深色（首次启动默认）：中性灰阶 + 克制蓝强调色。
 DARK = ThemeTokens(
-    bg="#0F141B",
-    bg_alt="#0B1016",
-    sidebar="#121821",
-    surface="#151C26",
-    surface_alt="#1B2431",
-    elevated="#202B3A",
-    input="#0F161F",
-    border="#263241",
-    border_strong="#34465B",
-    text="#EDF2F7",
-    text_secondary="#A8B5C7",
-    text_muted="#7C8CA1",
-    accent="#3B82F6",
-    accent_hover="#60A5FA",
-    accent_pressed="#2563EB",
-    accent_fg="#93C5FD",
-    accent_soft="#172A47",
-    selection="#1B3254",
-    hover="#1D2735",
-    success="#4ADE80",
-    success_soft="#113326",
-    warning="#FBBF24",
-    warning_soft="#3A2A0E",
-    danger="#F87171",
-    danger_soft="#3B1A20",
-    info="#38BDF8",
-    info_soft="#0F2C42",
-    overlay="rgba(4, 8, 14, 0.72)",
-    chart_1="#60A5FA",
-    chart_2="#34D399",
-    chart_3="#FBBF24",
-    chart_4="#38BDF8",
-    chart_5="#F472B6",
+    bg="#0F1115",
+    bg_alt="#0B0D11",
+    sidebar="#121419",
+    surface="#171A20",
+    surface_alt="#1C2028",
+    elevated="#1C2028",
+    input="#12151A",
+    border="#262B34",
+    border_strong="#343B47",
+    text="#EDF0F4",
+    text_secondary="#A6AEBB",
+    text_muted="#707988",
+    accent="#3B7BEF",
+    accent_hover="#528BF5",
+    accent_pressed="#2F66CC",
+    accent_fg="#8AB4FF",
+    accent_soft="#1A2A44",
+    selection="#1E2A3C",
+    hover="#1D2129",
+    success="#3BA55D",
+    success_soft="#183224",
+    warning="#D29922",
+    warning_soft="#33290F",
+    danger="#D94A43",
+    danger_soft="#3A1B19",
+    info="#3B7BEF",
+    info_soft="#1A2A44",
+    overlay="rgba(5, 7, 10, 0.62)",
+    chart_1="#3B7BEF",
+    chart_2="#3BA55D",
+    chart_3="#D29922",
+    chart_4="#5FA6F5",
+    chart_5="#EF5368",
 )
 
-# 浅色：同一蓝色品牌的清爽中性适配。
+# v2 浅色：浅灰底 + 纯白面板 + 发丝线分层。
 LIGHT = ThemeTokens(
-    bg="#F5F7FA",
-    bg_alt="#EEF2F7",
-    sidebar="#FFFFFF",
+    bg="#F4F5F7",
+    bg_alt="#ECEEF1",
+    sidebar="#ECEEF1",
     surface="#FFFFFF",
-    surface_alt="#F8FAFC",
+    surface_alt="#F7F8FA",
     elevated="#FFFFFF",
     input="#FFFFFF",
-    border="#E2E8F0",
-    border_strong="#CBD5E1",
-    text="#0F172A",
-    text_secondary="#475569",
-    text_muted="#64748B",
-    accent="#2563EB",
-    accent_hover="#1D4ED8",
-    accent_pressed="#1E40AF",
-    accent_fg="#1D4ED8",
-    accent_soft="#EAF2FF",
-    selection="#DCE9FF",
-    hover="#F1F5F9",
-    success="#15803D",
-    success_soft="#E7F6EC",
-    warning="#B45309",
-    warning_soft="#FEF3C7",
-    danger="#DC2626",
-    danger_soft="#FEE2E2",
-    info="#0369A1",
-    info_soft="#E0F2FE",
-    overlay="rgba(15, 23, 42, 0.36)",
-    chart_1="#2563EB",
-    chart_2="#16A34A",
-    chart_3="#D97706",
-    chart_4="#0891B2",
-    chart_5="#DB2777",
+    border="#E2E5EA",
+    border_strong="#CDD3DC",
+    text="#171B22",
+    text_secondary="#5B6472",
+    text_muted="#8A93A1",
+    accent="#2F6FE4",
+    accent_hover="#235FD0",
+    accent_pressed="#2459BD",
+    accent_fg="#1F5FCC",
+    accent_soft="#E8F0FD",
+    selection="#E8F0FD",
+    hover="#F0F2F5",
+    success="#1F9D55",
+    success_soft="#E3F4EA",
+    warning="#B07412",
+    warning_soft="#FBF0DA",
+    danger="#D5433C",
+    danger_soft="#FBEAE9",
+    info="#2F6FE4",
+    info_soft="#E8F0FD",
+    overlay="rgba(18, 24, 34, 0.36)",
+    chart_1="#2F6FE4",
+    chart_2="#1F9D55",
+    chart_3="#B07412",
+    chart_4="#4E8DEE",
+    chart_5="#DC3E52",
 )
 
 _QSS = Template(
@@ -1225,6 +1228,194 @@ QFrame#QuickAction:hover {
     background: $hover;
     border-color: $border_strong;
 }
+
+/* ================= UI 2.0 v2 简洁现代覆盖层 ================= */
+QWidget#Sidebar {
+    background: $sidebar;
+    border-right: 1px solid $border;
+}
+QLabel#SidebarSection {
+    font-size: 10px;
+    font-weight: 600;
+    letter-spacing: 0.6px;
+    color: $text_muted;
+    padding: 0 12px;
+}
+QPushButton[nav="true"] {
+    text-align: left;
+    padding: 0 12px 0 10px;
+    min-height: 36px;
+    border: none;
+    border-left: 0;
+    border-radius: 8px;
+    background: transparent;
+    color: $text_secondary;
+    font-size: 13px;
+    font-weight: 500;
+}
+QPushButton[nav="true"]:hover { background: $hover; color: $text; }
+QPushButton[nav="true"]:pressed { background: $selection; }
+QPushButton[nav="true"]:checked {
+    background: $accent_soft;
+    border-left: 0;
+    color: $accent_fg;
+    font-weight: 600;
+}
+QPushButton[nav="true"]:focus { border-left: 0; }
+QWidget#Sidebar[collapsed="true"] QPushButton[nav="true"]:checked { border-left: 0; }
+QFrame#Topbar {
+    background: $bg;
+    border: none;
+    border-bottom: 1px solid $border;
+}
+QLabel#PageEyebrow { max-height: 0px; font-size: 0px; color: transparent; }
+QLabel#PageTitle { font-size: 20px; font-weight: 600; color: $text; }
+QLabel#PageSubtitle { font-size: 12px; color: $text_secondary; }
+QFrame#Card, QFrame#ToolbarCard, QFrame#SectionCard, QFrame#MetricCard,
+QFrame[MetricCard="true"], QFrame#ChartCard {
+    border-radius: 11px;
+}
+QPushButton { min-height: 32px; padding: 0 13px; }
+QLabel[MetricValue="true"] { font-size: 22px; }
+QLabel#EmptyTitle { font-size: 15px; }
+
+/* 44px 融合标题栏（无边框模式）；原生标题栏回退时该栏作为应用顶栏。 */
+QFrame#TitleBar {
+    background: $bg_alt;
+    border: none;
+    border-bottom: 1px solid $border;
+}
+QLabel#TitleBrandMark {
+    background: transparent;
+}
+QLabel#TitleBrandText {
+    font-size: 13px;
+    font-weight: 600;
+    color: $text;
+}
+QFrame#GlobalStatusPill {
+    background: $surface;
+    border: 1px solid $border;
+    border-radius: 11px;
+}
+QFrame#GlobalStatusPill QLabel {
+    font-size: 11px;
+    color: $text_secondary;
+}
+QFrame#GlobalStatusPill[state="live"] {
+    background: $success_soft;
+    border-color: $success;
+}
+QFrame#GlobalStatusPill[state="live"] QLabel { color: $success; }
+QFrame#GlobalStatusPill[state="recording"] {
+    background: $danger_soft;
+    border-color: $danger;
+}
+QFrame#GlobalStatusPill[state="recording"] QLabel { color: $danger; }
+QPushButton[titleBarButton="true"] {
+    background: transparent;
+    border: none;
+    border-radius: 0;
+    min-height: 44px;
+    max-height: 44px;
+    padding: 0;
+    color: $text_secondary;
+    font-size: 13px;
+}
+QPushButton[titleBarButton="true"]:hover { background: $hover; color: $text; }
+QPushButton[titleBarButton="close"]:hover { background: #D94A43; color: #FFFFFF; }
+QLabel#TitlePrototypeTag {
+    font-size: 10px;
+    color: $warning;
+    background: $warning_soft;
+    border: 1px solid $warning;
+    border-radius: 8px;
+    padding: 2px 7px;
+}
+
+/* 直播监控卡片与真实封面 / 头像 */
+QFrame#MonitorTile {
+    background: $surface;
+    border: 1px solid $border;
+    border-radius: 11px;
+}
+QFrame#MonitorTile:hover { border-color: $border_strong; background: $surface_alt; }
+QFrame#MonitorCover {
+    background: $surface_alt;
+    border: 1px solid $border;
+    border-radius: 9px;
+}
+QLabel#MonitorCoverHint {
+    font-size: 11px;
+    color: $text_muted;
+    background: transparent;
+}
+QLabel#MonitorName {
+    font-size: 13px;
+    font-weight: 600;
+    color: $text;
+    background: transparent;
+}
+QLabel#MonitorMeta {
+    font-size: 11px;
+    color: $text_muted;
+    background: transparent;
+}
+QFrame#MonitorGroupHeader {
+    background: transparent;
+    border: none;
+}
+QLabel#MonitorGroupTitle {
+    font-size: 14px;
+    font-weight: 600;
+    color: $text;
+}
+QFrame#SidecarFooter {
+    background: transparent;
+    border-top: 1px solid $border;
+}
+
+/* 关于页 */
+QFrame#AboutHero {
+    background: $surface;
+    border: 1px solid $border;
+    border-radius: 14px;
+}
+QLabel#AboutTitle { font-size: 22px; font-weight: 600; color: $text; }
+QLabel#AboutVersion { font-size: 12px; color: $text_muted; }
+QLabel#AboutLead { font-size: 13px; color: $text_secondary; }
+
+/* 表格与工具条 v2 细节 */
+QTableWidget, QTableView {
+    gridline-color: transparent;
+    border: none;
+    background: $surface;
+    alternate-background-color: $surface;
+    selection-background-color: $selection;
+    selection-color: $text;
+    outline: 0;
+}
+QHeaderView::section {
+    background: $surface;
+    color: $text_muted;
+    border: none;
+    border-bottom: 1px solid $border;
+    padding: 0 10px;
+    font-size: 11px;
+    font-weight: 600;
+}
+QTableWidget::item { padding: 0 6px; }
+QScrollBar:vertical { background: transparent; width: 10px; margin: 2px; }
+QScrollBar::handle:vertical {
+    background: $border_strong; border-radius: 4px; min-height: 28px;
+}
+QScrollBar::handle:vertical:hover { background: $text_muted; }
+QScrollBar::add-line:vertical, QScrollBar::sub-line:vertical { height: 0; }
+QScrollBar:horizontal { background: transparent; height: 10px; margin: 2px; }
+QScrollBar::handle:horizontal {
+    background: $border_strong; border-radius: 4px; min-width: 28px;
+}
+QScrollBar::add-line:horizontal, QScrollBar::sub-line:horizontal { width: 0; }
 """
 )
 
@@ -1292,7 +1483,7 @@ def apply_title_bar(widget: QWidget, dark: bool) -> None:
         flags = 0x0001 | 0x0002 | 0x0004 | 0x0010 | 0x0020  # FRAMECHANGED
         ctypes.windll.user32.SetWindowPos(hwnd, 0, 0, 0, 0, 0, flags)
         # Windows 11 的窗口边框也跟随主题；不支持时忽略返回值。
-        border = ctypes.c_int(0x211812 if dark else -1)  # COLORREF (sidebar #121821)
+        border = ctypes.c_int(0x191412 if dark else -1)  # COLORREF (chrome #121419)
         ctypes.windll.dwmapi.DwmSetWindowAttribute(
             hwnd, 34, ctypes.byref(border), ctypes.sizeof(border)
         )

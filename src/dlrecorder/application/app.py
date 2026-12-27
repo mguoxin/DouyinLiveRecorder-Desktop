@@ -21,6 +21,7 @@ from ..domain.states import ParseResult
 from ..douyin.adapter import DouyinParseAdapter
 from ..douyin.engine.parser import EngineDouyinParser
 from ..douyin.parser import DouyinParser, MockParser, RealDouyinParser
+from .cover_service import CoverService
 from ..infrastructure.backup import apply_pending_restore
 from ..infrastructure.config import AppConfig, resolve_base_dir
 from ..infrastructure.db import Database
@@ -184,7 +185,9 @@ class Application:
         self.process_registry = ProcessRegistry(
             self.config.data_dir / "runtime" / "ffmpeg_processes.json"
         )
-        options.setdefault("process_registry", self.process_registry)
+        # 直播封面 / 头像缓存与历史封面快照（独立后台线程池，不阻塞监控/录制）。
+        self.covers = CoverService(self.config.data_dir)
+        options.setdefault("cover_snapshot_provider", self._snapshot_recording_cover)
         self.recording = RecordingService(self.db, **options)
         self._current_settings = current
         self.archive = ArchiveService(
@@ -232,6 +235,8 @@ class Application:
             log_dir=self.config.log_dir,
             media_service=self.media,
             postprocess_service=self.postprocess,
+            cover_service=self.covers,
+            data_dir=self.config.data_dir,
         )
         self.main_window.auto_record_toggled.connect(self._set_auto_record)
         self.main_window.recording_stop_requested.connect(
@@ -299,6 +304,10 @@ class Application:
                 )
             except Exception:  # noqa: BLE001
                 logger.exception("监督恢复监控失败 room_id=%s", room_id)
+
+    def _snapshot_recording_cover(self, recording_id: int, room_id: int) -> None:
+        """录制线程在创建 recording 行后调用：仅入队快照任务，不阻塞录制。"""
+        self.covers.snapshot_for_recording(recording_id, room_id)
 
     def _refresh_stream(self, web_rid: str) -> StreamRefresh:
         """重新解析房间，供录制中断后的自动续录使用（在录制线程中同步调用）。"""
@@ -609,6 +618,8 @@ class Application:
                 "录制服务未完全退出，remaining_active=%s", report.remaining_active
             )
         logger.info("录制服务阶段完成 耗时=%.2fs", time.monotonic() - started)
+        # 封面缓存线程池只读本地缓存，关闭时无需等待在途 CDN 下载。
+        self.covers.shutdown()
         stage = time.monotonic()
         if not self.postprocess.shutdown():
             logger.critical("后处理服务未在超时内退出")

@@ -15,7 +15,7 @@ from typing import Optional
 
 import shiboken6
 from PySide6.QtCore import QEvent, QObject, QPointF, QRect, QRectF, QSize, Qt, QTimer, Signal
-from PySide6.QtGui import QColor, QFont, QPainter, QPen
+from PySide6.QtGui import QColor, QFont, QPainter, QPainterPath, QPen, QPixmap
 from PySide6.QtWidgets import (
     QAbstractButton,
     QButtonGroup,
@@ -228,6 +228,83 @@ _LIVE_STATE_ROLE = int(Qt.ItemDataRole.UserRole) + 14
 _ROOM_NICKNAME_ROLE = int(Qt.ItemDataRole.UserRole) + 15
 _ROOM_RID_ROLE = int(Qt.ItemDataRole.UserRole) + 16
 _RECORD_SOURCE_ROLE = int(Qt.ItemDataRole.UserRole) + 17
+_ROOM_AVATAR_ROLE = int(Qt.ItemDataRole.UserRole) + 18
+_RECORD_COVER_ROLE = int(Qt.ItemDataRole.UserRole) + 19
+
+
+class HistoryAnchorDelegate(QStyledItemDelegate):
+    """录制历史“主播”列：显示录制开始时的真实封面快照；旧记录统一占位。"""
+
+    def __init__(self, parent=None) -> None:
+        super().__init__(parent)
+        self._tokens: ThemeTokens = LIGHT
+
+    def set_theme_tokens(self, tokens: ThemeTokens) -> None:
+        self._tokens = tokens
+
+    def paint(self, painter: QPainter, option, index) -> None:  # type: ignore[override]
+        tokens = self._tokens
+        painter.save()
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
+        rect = option.rect
+        if option.state & QStyle.StateFlag.State_Selected:
+            painter.fillRect(rect, QColor(tokens.selection))
+        elif option.state & QStyle.StateFlag.State_MouseOver:
+            painter.fillRect(rect, QColor(tokens.hover))
+        else:
+            painter.fillRect(rect, QColor(tokens.surface))
+        painter.setPen(QPen(QColor(tokens.border), 1))
+        painter.drawLine(rect.bottomLeft(), rect.bottomRight())
+
+        thumb = QRectF(rect.left() + 10, rect.center().y() - 15, 52, 30)
+        path = str(index.data(_RECORD_COVER_ROLE) or "")
+        pixmap = QPixmap(path) if path else QPixmap()
+        clip = QPainterPath()
+        clip.addRoundedRect(thumb, 5, 5)
+        painter.save()
+        painter.setClipPath(clip)
+        painter.fillRect(thumb, QColor(tokens.surface_alt))
+        if not pixmap.isNull():
+            scaled = pixmap.scaled(
+                104, 60,
+                Qt.AspectRatioMode.KeepAspectRatioByExpanding,
+                Qt.TransformationMode.SmoothTransformation,
+            )
+            sx = max(0, (scaled.width() - 104) // 2)
+            sy = max(0, (scaled.height() - 60) // 2)
+            painter.drawPixmap(thumb.toRect(), scaled, QRect(sx, sy, 104, 60))
+        else:
+            painter.setPen(QColor(tokens.text_muted))
+            font = QFont(option.font)
+            font.setPixelSize(10)
+            painter.setFont(font)
+            painter.drawText(thumb, int(Qt.AlignmentFlag.AlignCenter), "无快照")
+        painter.restore()
+        painter.setPen(QPen(QColor(tokens.border), 1))
+        painter.setBrush(Qt.BrushStyle.NoBrush)
+        painter.drawRoundedRect(thumb, 5, 5)
+
+        text = str(index.data(Qt.ItemDataRole.DisplayRole) or "")
+        font = QFont(option.font)
+        font.setPixelSize(13)
+        font.setWeight(QFont.Weight.DemiBold)
+        painter.setFont(font)
+        painter.setPen(QColor(tokens.text))
+        text_rect = QRectF(
+            thumb.right() + 9,
+            rect.top(),
+            max(20, rect.right() - thumb.right() - 17),
+            rect.height(),
+        )
+        elided = painter.fontMetrics().elidedText(
+            text, Qt.TextElideMode.ElideRight, int(text_rect.width())
+        )
+        painter.drawText(
+            text_rect,
+            int(Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignLeft),
+            elided,
+        )
+        painter.restore()
 
 
 class _RoomNameDelegate(QStyledItemDelegate):
@@ -279,20 +356,42 @@ class _RoomNameDelegate(QStyledItemDelegate):
             tokens.warning,
             tokens.chart_5,
         ]
+        avatar_path = str(index.data(_ROOM_AVATAR_ROLE) or "")
+        avatar_pixmap = QPixmap(avatar_path) if avatar_path else QPixmap()
         color = QColor(palette[sum(ord(ch) for ch in name) % len(palette)])
-        painter.setPen(Qt.PenStyle.NoPen)
-        soft = QColor(color)
-        soft.setAlpha(46)
-        painter.setBrush(soft)
-        painter.drawEllipse(avatar)
-        painter.setBrush(color)
-        initial = next((ch for ch in name if not ch.isspace()), "?")
-        initial_font = QFont(option.font)
-        initial_font.setPixelSize(13)
-        initial_font.setWeight(QFont.Weight.DemiBold)
-        painter.setFont(initial_font)
-        painter.setPen(QColor(color))
-        painter.drawText(avatar, int(Qt.AlignmentFlag.AlignCenter), initial.upper())
+        if not avatar_pixmap.isNull():
+            # 真实主播头像：裁剪为圆形，不再叠加首字底色。
+            clip = QPainterPath()
+            clip.addEllipse(avatar)
+            painter.save()
+            painter.setClipPath(clip)
+            scaled = avatar_pixmap.scaled(
+                int(avatar_size * 2),
+                int(avatar_size * 2),
+                Qt.AspectRatioMode.KeepAspectRatioByExpanding,
+                Qt.TransformationMode.SmoothTransformation,
+            )
+            sx = max(0, (scaled.width() - int(avatar_size * 2)) // 2)
+            sy = max(0, (scaled.height() - int(avatar_size * 2)) // 2)
+            painter.drawPixmap(avatar.toRect(), scaled, QRect(sx, sy, int(avatar_size * 2), int(avatar_size * 2)))
+            painter.restore()
+            painter.setBrush(Qt.BrushStyle.NoBrush)
+            painter.setPen(QPen(QColor(tokens.border), 1))
+            painter.drawEllipse(avatar)
+        else:
+            painter.setPen(Qt.PenStyle.NoPen)
+            soft = QColor(color)
+            soft.setAlpha(46)
+            painter.setBrush(soft)
+            painter.drawEllipse(avatar)
+            painter.setBrush(color)
+            initial = next((ch for ch in name if not ch.isspace()), "?")
+            initial_font = QFont(option.font)
+            initial_font.setPixelSize(13)
+            initial_font.setWeight(QFont.Weight.DemiBold)
+            painter.setFont(initial_font)
+            painter.setPen(QColor(color))
+            painter.drawText(avatar, int(Qt.AlignmentFlag.AlignCenter), initial.upper())
 
         text_left = rect.left() + 50
         text_width = max(20, rect.width() - 60)
@@ -634,6 +733,21 @@ class RoomListWidget(QTableWidget):
         self.item(row, 1).setToolTip(web_rid)
         self._style_row(row)
 
+    def set_avatar_path(self, room_id: int, path: str) -> None:
+        """设置真实主播头像缓存路径；不存在时保持首字占位。"""
+        row = self._room_rows.get(room_id)
+        if row is None:
+            return
+        item = self.item(row, 2)
+        if item is None:
+            return
+        current = str(item.data(_ROOM_AVATAR_ROLE) or "")
+        if current == (path or ""):
+            return
+        item.setData(_ROOM_AVATAR_ROLE, path or "")
+        self.viewport().update()
+
+    # ---------- 行状态 ----------
     def update_room(
         self, room_id: int, web_rid: str, display_name: str, *, nickname: str = ""
     ) -> None:
@@ -1225,6 +1339,9 @@ def populate_history_table(table: QTableWidget, recordings: list[dict]) -> None:
                 if column == 0:
                     item.setToolTip(f"录制记录 #{record.get('id', '')}")
                 elif column == 1:
+                    item.setData(
+                        _RECORD_COVER_ROLE, str(record.get("cover_path") or "")
+                    )
                     item.setToolTip(
                         f"{display_name} · 房间号 {web_rid}"
                         if display_name and web_rid
@@ -1353,18 +1470,23 @@ def style_history_table(table: QTableWidget) -> None:
     elif table.columnCount() == 9:
         widths = {
             0: 0,
-            1: 108,
+            1: 188,
             2: 120,
             3: 120,
-            4: 94,
-            5: 74,
+            4: 84,
+            5: 84,
             6: 84,
-            7: 245,
-            8: 186,
+            8: 104,
         }
         for column in range(9):
-            header.setSectionResizeMode(column, QHeaderView.ResizeMode.Fixed)
-            table.setColumnWidth(column, widths[column])
+            header.setSectionResizeMode(
+                column,
+                QHeaderView.ResizeMode.Stretch
+                if column == 7
+                else QHeaderView.ResizeMode.Fixed,
+            )
+            if column in widths:
+                table.setColumnWidth(column, widths[column])
     else:
         header.setSectionResizeMode(QHeaderView.ResizeMode.Interactive)
         header.setStretchLastSection(True)

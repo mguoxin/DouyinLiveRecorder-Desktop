@@ -30,6 +30,7 @@ from PySide6.QtWidgets import (
 )
 
 from .. import __version__
+from ..application.cover_service import CoverService
 from ..application.media_probe_service import MediaProbeService
 from ..application.monitor_service import MonitorService
 from ..application.postprocess_service import PostProcessService
@@ -62,6 +63,7 @@ from .pages import (
     TasksPage,
 )
 from .theme import LAYOUT, ThemeManager
+from .v2_pages import AboutPage, MonitorPage, PostProcessPage
 from .tray import TrayController
 from .window_trace import trace as trace_window
 from .widgets import (
@@ -79,26 +81,33 @@ from .widgets import (
 
 logger = logging.getLogger(__name__)
 
+# UI 2.0 v2：12 个业务视图，索引与 Sidebar.GROUPS 顺序严格一致。
 PAGE_OVERVIEW = 0
 PAGE_ROOMS = 1
-PAGE_TASKS = 2
-PAGE_HISTORY = 3
-PAGE_LIBRARY = 4
-PAGE_AUTOMATION = 5
-PAGE_STATS = 6
-PAGE_LOGS = 7
-PAGE_SETTINGS = 8
+PAGE_MONITOR = 2
+PAGE_TASKS = 3
+PAGE_HISTORY = 4
+PAGE_POSTPROCESS = 5
+PAGE_LIBRARY = 6
+PAGE_AUTOMATION = 7
+PAGE_STATS = 8
+PAGE_LOGS = 9
+PAGE_SETTINGS = 10
+PAGE_ABOUT = 11
 
 PAGE_TITLES = (
     "总览",
     "主播管理",
+    "直播监控",
     "录制任务",
     "录制历史",
+    "自动封装",
     "录制库",
     "自动化",
     "统计",
     "运行日志",
     "设置",
+    "关于",
 )
 
 _HEALTH_LABELS = {
@@ -132,6 +141,8 @@ class MainWindow(QMainWindow):
         log_dir: Optional[Path] = None,
         media_service: Optional[MediaProbeService] = None,
         postprocess_service: Optional[PostProcessService] = None,
+        cover_service: Optional[CoverService] = None,
+        data_dir: Optional[Path] = None,
     ) -> None:
         super().__init__()
         self._service = service
@@ -141,6 +152,20 @@ class MainWindow(QMainWindow):
         self._database = database
         self._media_service = media_service
         self._postprocess = postprocess_service
+        self._data_dir = data_dir
+        if cover_service is None:
+            base_dir = Path(data_dir) if data_dir else (
+                self._database.db_path.parent
+                if self._database is not None
+                else (Path(log_dir).parent if log_dir else Path.cwd() / "data")
+            )
+            cover_service = CoverService(base_dir, parent=self)
+            self._owns_cover_service = True
+        else:
+            self._owns_cover_service = False
+        self._cover_service = cover_service
+        self._cover_refresh_timer: Optional[QTimer] = None
+        self._compact_mode = False
         self._on_settings_applied = on_settings_applied
         self._log_dir = log_dir
         self._closing = False
@@ -164,7 +189,7 @@ class MainWindow(QMainWindow):
         # 只有 960×516，若固定最小尺寸会大于桌面，窗口标题栏与底部被裁掉。
         # 这里按实际工作区同步下调默认尺寸和最小尺寸，页面内容在放不下时
         # 由中央滚动区提供滚动，而不是压缩字体或控件。
-        default_width, default_height = 1120, 780
+        default_width, default_height = 1280, 820
         min_width, min_height = 1024, 640
         screen = QApplication.primaryScreen()
         if screen is not None:
@@ -203,7 +228,7 @@ class MainWindow(QMainWindow):
         self._refresh_tasks()
         self._refresh_overview()
         self.sidebar.set_current(PAGE_OVERVIEW)
-        if screen is not None and screen.availableGeometry().width() < 900:
+        if screen is not None and screen.availableGeometry().width() < LAYOUT.COMPACT_BREAKPOINT:
             self.sidebar.set_collapsed(True, animate=False)
 
         self._tasks_timer = QTimer(self)
@@ -218,9 +243,68 @@ class MainWindow(QMainWindow):
         central = QWidget()
         central.setObjectName("Root")
         self.setCentralWidget(central)
-        root = QHBoxLayout(central)
+        outer = QVBoxLayout(central)
+        outer.setContentsMargins(0, 0, 0, 0)
+        outer.setSpacing(0)
+
+        # 44px 标题栏：左侧品牌区与 212px 侧栏同宽，右侧只有单胶囊全局运行状态。
+        # 当前采用原生标题栏回退方案（见 P4 窗口验收记录），因此这里不重复放窗口控制按钮。
+        titlebar = QFrame()
+        titlebar.setObjectName("TitleBar")
+        titlebar.setFixedHeight(LAYOUT.TOPBAR_HEIGHT)
+        title_layout = QHBoxLayout(titlebar)
+        title_layout.setContentsMargins(0, 0, 14, 0)
+        title_layout.setSpacing(8)
+        brand_box = QWidget()
+        brand_box.setFixedWidth(LAYOUT.SIDEBAR_WIDTH)
+        brand_layout = QHBoxLayout(brand_box)
+        brand_layout.setContentsMargins(16, 0, 10, 0)
+        brand_layout.setSpacing(8)
+        brand_logo = QLabel()
+        brand_logo.setPixmap(icons.logo_pixmap(24))
+        brand_logo.setFixedSize(24, 24)
+        brand_layout.addWidget(brand_logo)
+        brand_text = QLabel("抖音直播录制")
+        brand_text.setObjectName("TitleBrandText")
+        brand_layout.addWidget(brand_text)
+        brand_layout.addStretch(1)
+        title_layout.addWidget(brand_box)
+        title_layout.addSpacing(10)
+
+        status_pill = QFrame()
+        status_pill.setObjectName("GlobalStatusPill")
+        status_pill.setProperty("state", "idle")
+        status_layout = QHBoxLayout(status_pill)
+        status_layout.setContentsMargins(10, 3, 10, 3)
+        status_layout.setSpacing(6)
+        self.connection_pill = QLabel("正在载入…")
+        status_layout.addWidget(self.connection_pill)
+        title_layout.addWidget(status_pill)
+        self.global_status_pill = status_pill
+        title_layout.addStretch(1)
+
+        # 兼容既有调用点（页面刷新/主题图标/无边框测试）；v2 不在标题栏放搜索或快捷工具。
+        self.crumb_root = QLabel("工作台")
+        self.crumb_root.setObjectName("BreadcrumbRoot")
+        self.crumb_slash = QLabel("/")
+        self.crumb_slash.setObjectName("BreadcrumbSlash")
+        self.crumb_current = QLabel(PAGE_TITLES[PAGE_OVERVIEW])
+        self.crumb_current.setObjectName("BreadcrumbCurrent")
+        for hidden in (self.crumb_root, self.crumb_slash, self.crumb_current):
+            hidden.hide()
+        self.btn_top_refresh = QPushButton("刷新")
+        self.btn_top_refresh.setProperty("variant", "ghost")
+        self.btn_top_refresh.setIconSize(QSize(15, 15))
+        self.btn_top_refresh.setToolTip("刷新当前页面")
+        self.btn_top_refresh.clicked.connect(self._on_refresh_clicked)
+        self.btn_top_refresh.hide()
+        outer.addWidget(titlebar)
+        self.topbar = titlebar
+
+        root = QHBoxLayout()
         root.setContentsMargins(0, 0, 0, 0)
         root.setSpacing(0)
+        outer.addLayout(root, 1)
 
         self.sidebar = Sidebar()
         root.addWidget(self.sidebar)
@@ -230,36 +314,6 @@ class MainWindow(QMainWindow):
         workspace_layout = QVBoxLayout(workspace)
         workspace_layout.setContentsMargins(0, 0, 0, 0)
         workspace_layout.setSpacing(0)
-
-        topbar = QFrame()
-        topbar.setObjectName("Topbar")
-        topbar.setFixedHeight(LAYOUT.TOPBAR_HEIGHT)
-        top_layout = QHBoxLayout(topbar)
-        top_layout.setContentsMargins(22, 0, 18, 0)
-        top_layout.setSpacing(9)
-        self.crumb_root = QLabel("工作台")
-        self.crumb_root.setObjectName("BreadcrumbRoot")
-        self.crumb_slash = QLabel("/")
-        self.crumb_slash.setObjectName("BreadcrumbSlash")
-        self.crumb_current = QLabel(PAGE_TITLES[PAGE_OVERVIEW])
-        self.crumb_current.setObjectName("BreadcrumbCurrent")
-        top_layout.addWidget(self.crumb_root)
-        top_layout.addWidget(self.crumb_slash)
-        top_layout.addWidget(self.crumb_current)
-        top_layout.addStretch(1)
-
-        self.connection_pill = QLabel("正在载入…")
-        self.connection_pill.setObjectName("ConnectionPill")
-        top_layout.addWidget(self.connection_pill)
-        self.btn_top_refresh = QPushButton("刷新")
-        self.btn_top_refresh.setProperty("variant", "ghost")
-        self.btn_top_refresh.setIconSize(QSize(15, 15))
-        self.btn_top_refresh.setToolTip("刷新当前页面")
-        self.btn_top_refresh.setCursor(Qt.CursorShape.PointingHandCursor)
-        self.btn_top_refresh.clicked.connect(self._on_refresh_clicked)
-        top_layout.addWidget(self.btn_top_refresh)
-        workspace_layout.addWidget(topbar)
-        self.topbar = topbar
 
         self.pages = QStackedWidget()
         self.pages.setObjectName("ContentRoot")
@@ -280,8 +334,11 @@ class MainWindow(QMainWindow):
         self.rooms_page = RoomsPage(self._auto_record)
         if self._recording is not None:
             self.rooms_page.set_metrics_provider(self._recording.metrics_snapshot)
+        self.monitor_page = MonitorPage(self._cover_service)
         self.tasks_page = TasksPage()
         self.history_page = HistoryPage()
+        self.postprocess_page = PostProcessPage()
+        self.about_page = AboutPage()
         self.library_page: Optional[LibraryPage] = None
         if self._database is not None:
             self.library_service = RecordingLibraryService(
@@ -312,8 +369,10 @@ class MainWindow(QMainWindow):
             placeholder_layout.addStretch(1)
         self.pages.addWidget(self.overview_page)
         self.pages.addWidget(self.rooms_page)
+        self.pages.addWidget(self.monitor_page)
         self.pages.addWidget(self.tasks_page)
         self.pages.addWidget(self.history_page)
+        self.pages.addWidget(self.postprocess_page)
         if self.library_page is not None:
             self.pages.addWidget(self.library_page)
         else:
@@ -365,6 +424,7 @@ class MainWindow(QMainWindow):
         self.pages.addWidget(
             self.settings_page if self.settings_page is not None else placeholder
         )
+        self.pages.addWidget(self.about_page)
         workspace_layout.addWidget(self.page_scroll, 1)
         root.addWidget(workspace, 1)
 
@@ -376,8 +436,10 @@ class MainWindow(QMainWindow):
             self.btn_backup = self.settings_page.btn_backup
             self.btn_restore = self.settings_page.btn_restore
 
+        # 状态栏保留对象供既有提示/测试读取，但 v2 不显示底栏；全局状态由 44px 标题栏胶囊承载。
         self.setStatusBar(QStatusBar())
         self.statusBar().setSizeGripEnabled(False)
+        self.statusBar().hide()
         self.status_label = QLabel("就绪")
         self.rule_notification.connect(self._show_rule_notification)
         self.statusBar().addWidget(self.status_label, 1)
@@ -406,6 +468,19 @@ class MainWindow(QMainWindow):
         )
         self.rooms_page.room_auto_record_toggle_requested.connect(
             self._on_toggle_room_auto_record
+        )
+
+        self.monitor_page.open_rooms_requested.connect(lambda: self._navigate(PAGE_ROOMS))
+        self.postprocess_page.refresh_requested.connect(self._refresh_postprocess_rows)
+        self.postprocess_page.detail_requested.connect(
+            self._on_postprocess_detail_requested
+        )
+        self.postprocess_page.retry_requested.connect(
+            self._on_postprocess_retry_requested
+        )
+        self._cover_service.cover_changed.connect(self._on_cover_changed)
+        self._cover_service.recording_cover_ready.connect(
+            self._on_recording_cover_ready
         )
 
         self.tasks_page.refresh_requested.connect(self._refresh_tasks)
@@ -562,10 +637,14 @@ class MainWindow(QMainWindow):
             fade_in(self.pages.currentWidget(), 160)
         if index == PAGE_OVERVIEW:
             self._refresh_overview()
+        elif index == PAGE_MONITOR:
+            self._refresh_monitor_page()
         elif index == PAGE_TASKS:
             self._refresh_tasks()
         elif index == PAGE_HISTORY:
             self._refresh_history()
+        elif index == PAGE_POSTPROCESS:
+            self._refresh_postprocess_rows()
         elif index == PAGE_LIBRARY and self.library_page is not None:
             self.library_page.reload()
         elif index == PAGE_AUTOMATION and self.automation_page is not None:
@@ -574,6 +653,8 @@ class MainWindow(QMainWindow):
             self.stats_page.reload()
         elif index == PAGE_SETTINGS and self.settings_page is not None:
             self.settings_page.sync_theme()
+        elif index == PAGE_ABOUT:
+            self._refresh_about_info()
 
     def _on_theme_mode_requested(self, mode: str) -> None:
         try:
@@ -1091,7 +1172,18 @@ class MainWindow(QMainWindow):
         self.rooms_page.refresh_empty_state()
         self._refresh_summary()
 
-    def _on_room_state_updated(self, room_id: int, _snapshot: dict) -> None:
+    def _on_room_state_updated(self, room_id: int, snapshot: dict) -> None:
+        snap = snapshot or {}
+        is_live = str(snap.get("last_confirmed_room_state") or "") == "LIVE"
+        try:
+            self._cover_service.set_room_media(
+                int(room_id),
+                is_live=is_live,
+                cover_url=str(snap.get("cover_url") or "") if is_live else "",
+                avatar_url=str(snap.get("avatar_url") or ""),
+            )
+        except Exception:  # noqa: BLE001 - 图片缓存失败不得影响状态展示
+            logger.debug("同步房间封面失败 room_id=%s", room_id, exc_info=True)
         self._sync_room_monitor_ui(room_id)
         self._refresh_summary()
 
@@ -1331,6 +1423,14 @@ class MainWindow(QMainWindow):
         except Exception:  # noqa: BLE001 - 历史读取失败不应影响录制
             logger.exception("读取录制历史失败")
             rows = []
+        for row in rows:
+            try:
+                rid = row.get("id")
+                row["cover_path"] = (
+                    self._cover_service.history_path(int(rid)) if rid is not None else ""
+                )
+            except Exception:  # noqa: BLE001
+                row["cover_path"] = ""
         self.history_page.set_records(rows)
         self.overview_page.set_recent(rows[:6])
 
@@ -1639,7 +1739,19 @@ class MainWindow(QMainWindow):
         )
         self.rooms_page.set_summary(len(rooms), monitoring, live, recording)
         self.sidebar.set_counts(monitoring, recording)
-        self.connection_pill.setText(f"● {monitoring} 监控中 · {recording} 录制中")
+        self.connection_pill.setText(
+            f"● {monitoring} 监控中 · {live} 直播中 · {recording} 录制中"
+        )
+        try:
+            self.global_status_pill.setProperty(
+                "state",
+                "recording" if recording else ("live" if live else "idle"),
+            )
+            self.global_status_pill.style().unpolish(self.global_status_pill)
+            self.global_status_pill.style().polish(self.global_status_pill)
+        except Exception:  # noqa: BLE001
+            pass
+        self._refresh_monitor_page()
         self.overview_page.set_summary(
             len(rooms),
             monitoring,
@@ -1875,7 +1987,108 @@ class MainWindow(QMainWindow):
                     "can_retry": can_retry,
                 }
             )
+        self.postprocess_page.set_rows(rows)
         self.tasks_page.set_postprocess_rows(rows)
+        self.about_page.set_info(self._about_info())
+
+    def _on_recording_cover_ready(self, recording_id: int, path: str) -> None:
+        """历史封面快照就绪：若历史页可见则刷新封面列，不阻塞录制与其它页面。"""
+        if self.isVisible() and self.pages.currentIndex() == PAGE_HISTORY:
+            self._refresh_history()
+
+    def _on_cover_changed(self, kind: str, room_id: int) -> None:
+        """封面/头像后台缓存更新后合并刷新 UI（50ms 去抖）。"""
+        if self._cover_refresh_timer is None:
+            self._cover_refresh_timer = QTimer(self)
+            self._cover_refresh_timer.setSingleShot(True)
+            self._cover_refresh_timer.setInterval(50)
+            self._cover_refresh_timer.timeout.connect(self._refresh_cover_views)
+        self._cover_refresh_timer.start()
+
+    def _refresh_cover_views(self) -> None:
+        try:
+            for room in self._service.get_rooms():
+                if room.id is None:
+                    continue
+                avatar = self._cover_service.current_path("avatar", int(room.id))
+                if avatar:
+                    self.room_list.set_avatar_path(int(room.id), avatar)
+        except Exception:  # noqa: BLE001
+            logger.debug("刷新主播头像失败", exc_info=True)
+        if self.isVisible() and self.pages.currentIndex() == PAGE_MONITOR:
+            self._refresh_monitor_page()
+
+    def _room_is_live(self, room) -> bool:
+        state = getattr(room, "state", None)
+        return getattr(state, "last_confirmed_room_state", "") == "LIVE"
+
+    def _refresh_monitor_page(self) -> None:
+        rooms_data: list[dict] = []
+        try:
+            rooms = self._service.get_rooms()
+        except Exception:  # noqa: BLE001
+            rooms = []
+        for room in rooms:
+            if room.id is None:
+                continue
+            rid = int(room.id)
+            state = getattr(room, "state", None)
+            is_live = self._room_is_live(room)
+            rooms_data.append(
+                {
+                    "room_id": rid,
+                    "display_name": getattr(room, "display_name", "")
+                    or getattr(room, "nickname", "")
+                    or str(room.web_rid),
+                    "web_rid": str(getattr(room, "web_rid", "") or ""),
+                    "title": getattr(state, "title", "") or "",
+                    "is_live": is_live,
+                    # 读取 UI 已同步的缓存状态，避免在同一刷新周期重复跨线程查询任务状态。
+                    "is_monitoring": self.room_list.monitoring(rid),
+                    "is_recording": self.room_list.recording(rid),
+                    "cover_path": self._cover_service.current_path("cover", rid)
+                    if is_live
+                    else "",
+                    "avatar_path": self._cover_service.current_path("avatar", rid),
+                }
+            )
+        self.monitor_page.set_rooms(rooms_data)
+
+    def _about_info(self) -> dict:
+        from platform import python_version
+        from PySide6 import __version__ as pyside_version
+
+        schema = "未知"
+        if self._database is not None:
+            try:
+                schema = f"v{int(getattr(self._database, 'schema_version', 0))}"
+            except Exception:  # noqa: BLE001
+                schema = "未知"
+        ffmpeg = "未配置"
+        if self._settings_service is not None:
+            try:
+                ffmpeg = str(self._settings_service.load().ffmpeg_path or "自动检测")
+            except Exception:  # noqa: BLE001
+                pass
+        return {
+            "version": __version__,
+            "python": python_version(),
+            "qt": f"Qt {getattr(__import__('PySide6.QtCore', fromlist=['qVersion']), 'qVersion')()} / PySide6 {pyside_version}",
+            "schema": schema,
+            "data_dir": str(self._database.db_path.parent)
+            if self._database is not None
+            else (str(self._data_dir) if self._data_dir else "—"),
+            "recordings_dir": str(self._recording.output_dir)
+            if self._recording is not None
+            else "—",
+            "ffmpeg": ffmpeg,
+        }
+
+    def _refresh_about_info(self) -> None:
+        try:
+            self.about_page.set_info(self._about_info())
+        except Exception:  # noqa: BLE001 - 关于页信息失败不影响主业务
+            logger.debug("刷新关于页信息失败", exc_info=True)
 
     def _on_tasks_tick(self) -> None:
         # 窗口隐藏（最小化到托盘、关闭收尾或测试夹具未显示窗口）时不刷新，
@@ -1883,8 +2096,10 @@ class MainWindow(QMainWindow):
         if not self.isVisible():
             return
         current = self.pages.currentIndex()
-        if current in (PAGE_TASKS, PAGE_OVERVIEW):
+        if current in (PAGE_TASKS, PAGE_OVERVIEW, PAGE_POSTPROCESS):
             self._refresh_tasks()
+        if current == PAGE_MONITOR:
+            self._refresh_monitor_page()
         if current == PAGE_OVERVIEW:
             self._refresh_summary()
 
@@ -1897,8 +2112,11 @@ class MainWindow(QMainWindow):
         self.sidebar.set_theme_mode(self._theme.mode)
         self.overview_page.set_theme_tokens(tokens)
         self.rooms_page.set_theme_tokens(tokens)
+        self.monitor_page.set_theme_tokens(tokens)
         self.tasks_page.set_theme_tokens(tokens)
         self.history_page.set_theme_tokens(tokens)
+        self.postprocess_page.set_theme_tokens(tokens)
+        self.about_page.set_theme_tokens(tokens)
         if self.library_page is not None:
             self.library_page.set_theme_tokens(tokens)
         if getattr(self, "automation_page", None) is not None and hasattr(
@@ -1929,6 +2147,13 @@ class MainWindow(QMainWindow):
         """应用退出时释放托盘与日志桥接（可重复调用）。"""
         if getattr(self, "_tasks_timer", None) is not None:
             self._tasks_timer.stop()
+        if getattr(self, "_cover_refresh_timer", None) is not None:
+            self._cover_refresh_timer.stop()
+        if getattr(self, "_owns_cover_service", False):
+            try:
+                self._cover_service.shutdown()
+            except Exception:  # noqa: BLE001
+                pass
         self._notify.dispose()
         if self._tray is not None:
             self._tray.dispose()
@@ -1949,6 +2174,13 @@ class MainWindow(QMainWindow):
 
     def resizeEvent(self, event) -> None:  # type: ignore[override]
         super().resizeEvent(event)
+        # v2 响应式侧栏：窗口宽度 < 1100px 时自动收窄为 64px 图标态。
+        sidebar = getattr(self, "sidebar", None)
+        if sidebar is not None:
+            compact = self.width() < LAYOUT.COMPACT_BREAKPOINT
+            if compact != self._compact_mode:
+                self._compact_mode = compact
+                sidebar.set_collapsed(compact, animate=False)
         central = self.centralWidget()
         if self._closing_overlay is not None and central is not None:
             self._closing_overlay.setGeometry(central.geometry())

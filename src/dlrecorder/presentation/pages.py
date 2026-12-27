@@ -43,6 +43,7 @@ from .motion import animate_value
 from .theme import LAYOUT, LIGHT, ThemeManager, ThemeTokens
 from .widgets import (
     EmptyState,
+    HistoryAnchorDelegate,
     LogWidget,
     RoomListWidget,
     SettingsPanel,
@@ -53,9 +54,9 @@ from .widgets import (
     style_history_table,
 )
 
-PAGE_MARGIN_X = 24
-PAGE_MARGIN_TOP = 18
-PAGE_MARGIN_BOTTOM = 16
+PAGE_MARGIN_X = LAYOUT.PAGE_MARGIN_X
+PAGE_MARGIN_TOP = LAYOUT.PAGE_MARGIN_TOP
+PAGE_MARGIN_BOTTOM = LAYOUT.PAGE_MARGIN_BOTTOM
 
 
 def _page_layout(widget: QWidget) -> QVBoxLayout:
@@ -94,26 +95,36 @@ class Sidebar(QWidget):
     theme_mode_requested = Signal(str)
     collapsed_changed = Signal(bool)
 
+    # UI 2.0 v2：12 个业务视图按「直播 / 媒体 / 系统」三组组织。
+    # 顺序即页面索引，必须与 MainWindow 的页面添加顺序完全一致。
     GROUPS = (
         (
-            "工作台",
+            "直播",
             (
                 ("overview", "总览", "dashboard"),
                 ("rooms", "主播管理", "rooms"),
+                ("monitor", "直播监控", "activity"),
                 ("record", "录制任务", "record"),
                 ("history", "录制历史", "history"),
-                ("library", "录制库", "library"),
             ),
         ),
         (
-            "分析与运维",
+            "媒体",
             (
+                ("autoproc", "自动封装", "sparkles"),
+                ("library", "录制库", "library"),
                 ("automation", "自动化", "automation"),
                 ("stats", "统计", "stats"),
-                ("logs", "运行日志", "logs"),
             ),
         ),
-        ("系统", (("settings", "设置", "settings"),)),
+        (
+            "系统",
+            (
+                ("logs", "运行日志", "logs"),
+                ("settings", "设置", "settings"),
+                ("about", "关于", "info"),
+            ),
+        ),
     )
 
     def __init__(self, parent=None) -> None:
@@ -149,7 +160,7 @@ class Sidebar(QWidget):
 
         layout = QVBoxLayout(content)
         self._content_layout = layout
-        layout.setContentsMargins(10, 12, 10, 10)
+        layout.setContentsMargins(10, 10, 10, 10)
         layout.setSpacing(2)
 
         self._brand = QWidget()
@@ -183,8 +194,10 @@ class Sidebar(QWidget):
         self._brand_layout.addWidget(
             self.toggle_button, 0, Qt.AlignmentFlag.AlignVCenter
         )
-        layout.addWidget(brand)
-        layout.addSpacing(8)
+        # v2：品牌标识已移至 44px 融合标题栏，侧栏保持简洁导航。
+        self.toggle_button.setVisible(False)
+        self._brand.setVisible(False)
+        layout.addSpacing(2)
 
         self._group = QButtonGroup(self)
         self._group.setExclusive(True)
@@ -239,8 +252,9 @@ class Sidebar(QWidget):
         self.tray_stats = QLabel("0 个录制 · 0 个监控")
         self.tray_stats.setObjectName("TrayCardStats")
         tray_layout.addWidget(self.tray_stats)
-        layout.addWidget(self.tray_card)
-        layout.addSpacing(4)
+        # v2 简洁定位：托盘状态仍保留供托盘降级提示使用，但不占用侧栏主视觉。
+        self.tray_card.setVisible(False)
+        layout.addSpacing(2)
 
         self._theme_row = QWidget()
         theme_layout = QVBoxLayout(self._theme_row)
@@ -327,13 +341,13 @@ class Sidebar(QWidget):
         self.collapsed_changed.emit(collapsed)
 
     def _apply_collapsed_visuals(self, collapsed: bool) -> None:
-        self._brand_text.setVisible(not collapsed)
+        self._brand_text.setVisible(False)
         for label in self._section_labels:
             label.setVisible(not collapsed)
-        self.tray_card.setVisible(not collapsed)
+        self.tray_card.setVisible(False)
         self._theme_row.setVisible(not collapsed)
         self.version_label.setVisible(not collapsed)
-        self.toggle_button.setVisible(True)
+        self.toggle_button.setVisible(False)
         logo_size = 22 if collapsed else 36
         self._brand_logo.setPixmap(icons.logo_pixmap(logo_size))
         self._brand_logo.setFixedSize(logo_size, logo_size)
@@ -1196,8 +1210,11 @@ class HistoryPage(QWidget):
         self.table.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
         self._status_delegate = StatusPillDelegate(parent=self.table)
         self._postprocess_delegate = StatusPillDelegate(parent=self.table)
+        self._anchor_delegate = HistoryAnchorDelegate(parent=self.table)
+        self.table.setItemDelegateForColumn(1, self._anchor_delegate)
         self.table.setItemDelegateForColumn(5, self._status_delegate)
         self.table.setItemDelegateForColumn(8, self._postprocess_delegate)
+        self.table.setColumnWidth(1, 188)
         self.empty_state = EmptyState(
             "暂无录制记录",
             "开始监控并录制后，这里会显示每次录制的文件、时长与状态。",
@@ -1555,6 +1572,7 @@ class HistoryPage(QWidget):
         self.empty_state.set_theme_tokens(tokens)
         self._status_delegate.set_theme_tokens(tokens)
         self._postprocess_delegate.set_theme_tokens(tokens)
+        self._anchor_delegate.set_theme_tokens(tokens)
         self.btn_refresh.setIcon(icons.icon("refresh", tokens.text_secondary, 16))
         self.btn_open_dir.setIcon(icons.icon("folder", tokens.text_secondary, 16))
         self.btn_detail.setIcon(icons.icon("logs", tokens.text_secondary, 16))
