@@ -1335,19 +1335,19 @@ class HistoryPage(QWidget):
             self.stack.setCurrentWidget(self.table)
             self.empty_state.action_button.setText("清空筛选")
         elif self._all_records:
-            self.empty_state.title_label.setText("没有符合条件的记录")
-            self.empty_state.text_label.setText(
-                "调整搜索关键词、状态或时间范围后再试。"
+            self.empty_state.set_text(
+                "没有符合条件的记录",
+                "调整搜索关键词、状态或时间范围后再试。",
+                "清空筛选",
             )
-            self.empty_state.action_button.setText("清空筛选")
             self.empty_state.action_button.setVisible(True)
             self.stack.setCurrentWidget(self.empty_state)
         else:
-            self.empty_state.title_label.setText("暂无录制记录")
-            self.empty_state.text_label.setText(
-                "开始监控并录制后，这里会显示每次录制的文件、时长与状态。"
+            self.empty_state.set_text(
+                "暂无录制记录",
+                "开始监控并录制后，这里会显示每次录制的文件、时长与状态。",
+                "刷新列表",
             )
-            self.empty_state.action_button.setText("刷新列表")
             self.empty_state.action_button.setVisible(True)
             self.stack.setCurrentWidget(self.empty_state)
 

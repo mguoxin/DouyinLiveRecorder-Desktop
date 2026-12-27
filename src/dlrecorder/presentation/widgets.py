@@ -2966,6 +2966,16 @@ class EmptyState(QWidget):
         self._sync_text_layout()
         self.set_theme_tokens(LIGHT)
 
+    def set_text(self, title: str, text: str, action_text: str = "") -> None:
+        """更新文案并重新计算换行高度（空状态由“无数据”切换为“无筛选结果”等场景）。"""
+        self.title_label.setText(title)
+        self.text_label.setText(text)
+        if action_text:
+            self._action_text = action_text
+            self.action_button.setText(action_text)
+            self.action_button.setVisible(True)
+        self._sync_text_layout()
+
     def _sync_text_layout(self) -> None:
         sync_wrapped_label_height(
             self.text_label,
