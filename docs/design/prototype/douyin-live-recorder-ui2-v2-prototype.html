@@ -1,0 +1,1802 @@
+<!DOCTYPE html>
+<html lang="zh-CN" data-theme="dark">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>抖音直播录制 · UI 2.0 简洁版原型</title>
+<style>
+/* ============ tokens ============ */
+:root, [data-theme="dark"]{
+  --bg:#0F1115; --chrome:#121419; --surface:#171A20; --surface-2:#1C2028; --surface-3:#242A34;
+  --inset:#12151A; --border:#262B34; --border-strong:#343B47;
+  --text:#EDF0F4; --text-2:#A6AEBB; --text-3:#707988;
+  --accent:#3B7BEF; --accent-hover:#528BF5; --accent-text:#8AB4FF; --accent-soft:rgba(76,141,246,.15);
+  --ok:#3BA55D; --ok-text:#6DD08E; --ok-soft:rgba(59,165,93,.15);
+  --warn:#D29922; --warn-text:#E9BC63; --warn-soft:rgba(210,153,34,.15);
+  --danger:#D94A43; --danger-text:#FF8E86; --danger-soft:rgba(217,74,67,.15);
+  --live:#EF5368; --live-text:#FF8796; --live-soft:rgba(239,83,104,.16);
+  --nav-active:rgba(255,255,255,.065); --hover:rgba(255,255,255,.045);
+  --overlay:rgba(5,7,10,.62); --shadow:0 18px 48px rgba(0,0,0,.55);
+  --ring:rgba(99,151,255,.42);
+}
+[data-theme="light"]{
+  --bg:#F4F5F7; --chrome:#ECEEF1; --surface:#FFFFFF; --surface-2:#F7F8FA; --surface-3:#ECEFF3;
+  --inset:#FFFFFF; --border:#E2E5EA; --border-strong:#CDD3DC;
+  --text:#171B22; --text-2:#5B6472; --text-3:#8A93A1;
+  --accent:#2F6FE4; --accent-hover:#235FD0; --accent-text:#1F5FCC; --accent-soft:#E8F0FD;
+  --ok:#1F9D55; --ok-text:#177A43; --ok-soft:#E3F4EA;
+  --warn:#B07412; --warn-text:#8C5C0C; --warn-soft:#FBF0DA;
+  --danger:#D5433C; --danger-text:#B5322C; --danger-soft:#FBEAE9;
+  --live:#DC3E52; --live-text:#BF2B3E; --live-soft:#FBE8EB;
+  --nav-active:rgba(20,28,40,.06); --hover:rgba(20,28,40,.035);
+  --overlay:rgba(18,24,34,.36); --shadow:0 18px 48px rgba(15,23,42,.16);
+  --ring:rgba(47,111,228,.26);
+}
+*{box-sizing:border-box}
+html,body{height:100%;margin:0}
+body{font-family:"Segoe UI Variable Text","Microsoft YaHei UI","Microsoft YaHei","PingFang SC",system-ui,sans-serif;font-size:13px;line-height:1.5;color:var(--text);background:var(--bg);-webkit-font-smoothing:antialiased;overflow:hidden}
+button,input,select,textarea{font-family:inherit}
+svg.i{width:16px;height:16px;flex:0 0 auto;fill:none;stroke:currentColor;stroke-width:1.7;stroke-linecap:round;stroke-linejoin:round}
+.mono{font-family:"Cascadia Mono","JetBrains Mono",Consolas,monospace;font-variant-numeric:tabular-nums}
+::-webkit-scrollbar{width:9px;height:9px}
+::-webkit-scrollbar-thumb{background:var(--border-strong);border-radius:9px;border:2px solid transparent;background-clip:padding-box}
+::-webkit-scrollbar-track{background:transparent}
+
+/* ============ shell ============ */
+.window{height:100vh;display:flex;flex-direction:column;background:var(--bg)}
+.titlebar{height:44px;flex:0 0 44px;display:flex;align-items:stretch;background:var(--chrome);border-bottom:1px solid var(--border);user-select:none}
+.brand{display:flex;align-items:center;gap:9px;padding:0 14px;font-weight:600;font-size:13.5px;letter-spacing:.2px;white-space:nowrap}
+.logo{width:20px;height:20px;border-radius:6px;background:linear-gradient(140deg,#4F8DF7,#8B5CF6);display:grid;place-items:center;color:#fff;box-shadow:inset 0 0 0 1px rgba(255,255,255,.18)}
+.logo svg{width:12px;height:12px;stroke:#fff;stroke-width:2.2;fill:none}
+.global-status{display:flex;align-items:center;gap:9px;height:26px;align-self:center;margin-left:6px;padding:0 10px;border-radius:999px;background:var(--surface-2);border:1px solid var(--border);font-size:12px;color:var(--text-2);white-space:nowrap}
+.gs-dot{width:7px;height:7px;border-radius:50%;background:var(--ok);box-shadow:0 0 0 3px var(--ok-soft)}
+.gs-sep{width:1px;height:11px;background:var(--border-strong)}
+.gs-live{color:var(--live-text);display:inline-flex;align-items:center;gap:5px}
+.gs-live i{width:6px;height:6px;border-radius:50%;background:var(--live);display:inline-block}
+.drag{flex:1}
+.proto-chip{align-self:center;margin-right:10px;font-size:11px;color:var(--text-3);border:1px dashed var(--border-strong);border-radius:5px;padding:2px 7px;white-space:nowrap}
+.win-btns{display:flex}
+.win-btn{width:46px;height:100%;border:0;background:transparent;color:var(--text-2);display:grid;place-items:center;cursor:pointer}
+.win-btn:hover{background:var(--hover);color:var(--text)}
+.win-btn.close:hover{background:#E81123;color:#fff}
+.win-btn svg{width:12px;height:12px;stroke-width:1.4}
+
+.app{flex:1;display:flex;min-height:0}
+.sidebar{width:212px;flex:0 0 212px;background:var(--chrome);border-right:1px solid var(--border);display:flex;flex-direction:column;padding:8px 8px 8px;min-height:0}
+.nav-scroll{flex:1;overflow-y:auto;overflow-x:hidden;padding:2px 0 6px}
+.nav-group{margin-top:14px}
+.nav-group:first-child{margin-top:4px}
+.nav-group-title{font-size:11px;font-weight:500;color:var(--text-3);padding:0 10px 5px;letter-spacing:.5px}
+.nav-item{display:flex;align-items:center;gap:10px;height:34px;padding:0 10px;border-radius:8px;color:var(--text-2);cursor:pointer;font-size:13px;margin-bottom:2px;white-space:nowrap;user-select:none}
+.nav-item:hover{background:var(--hover);color:var(--text)}
+.nav-item.active{background:var(--nav-active);color:var(--text);font-weight:500}
+.nav-item.active svg{color:var(--accent-text)}
+.nav-count{margin-left:auto;font-size:11px;color:var(--text-3);font-variant-numeric:tabular-nums}
+.nav-count.live{color:var(--live-text)}
+.side-foot{border-top:1px solid var(--border);padding-top:9px;display:flex;flex-direction:column;gap:8px}
+.theme-seg{display:flex;gap:2px;padding:2px;border-radius:9px;background:var(--surface-2);border:1px solid var(--border)}
+.theme-btn{flex:1;min-width:0;height:26px;border:0;border-radius:6px;background:transparent;color:var(--text-3);display:flex;align-items:center;justify-content:center;gap:4px;padding:0 2px;font-size:11.5px;white-space:nowrap;cursor:pointer}
+.theme-btn:hover{color:var(--text)}
+.theme-btn.active{background:var(--surface);color:var(--text);box-shadow:0 1px 2px rgba(0,0,0,.14)}
+.theme-btn svg{width:14px;height:14px}
+.foot-row{display:flex;align-items:center;justify-content:space-between;gap:4px;padding:0 3px;font-size:11px;color:var(--text-3);white-space:nowrap}
+.foot-row span{white-space:nowrap}
+.link-btn{border:0;background:none;padding:0;color:var(--text-3);font-size:11px;cursor:pointer;white-space:nowrap}
+.link-btn:hover{color:var(--text-2)}
+
+.main{flex:1;min-width:0;display:flex;flex-direction:column;background:var(--bg)}
+.view-scroll{flex:1;overflow-y:auto;padding:22px 26px 34px}
+.view{display:none;max-width:1240px;margin:0 auto}
+.view.active{display:block;animation:fade .16s ease}
+@keyframes fade{from{opacity:.4;transform:translateY(2px)}to{opacity:1;transform:none}}
+.page-head{display:flex;align-items:flex-start;justify-content:space-between;gap:16px;margin-bottom:16px}
+.page-head h1{margin:0;font-size:20px;line-height:28px;font-weight:600;letter-spacing:.1px}
+.page-desc{margin-top:3px;font-size:12.5px;color:var(--text-2)}
+.page-actions{display:flex;align-items:center;gap:8px;flex-shrink:0}
+.inline-note{font-size:12px;color:var(--text-3)}
+
+/* ============ controls ============ */
+.btn{height:32px;padding:0 12px;border-radius:8px;border:1px solid transparent;font-size:12.5px;font-weight:500;display:inline-flex;align-items:center;justify-content:center;gap:6px;cursor:pointer;white-space:nowrap;color:var(--text)}
+.btn svg{width:15px;height:15px}
+.btn-primary{background:var(--accent);color:#fff}
+.btn-primary:hover{background:var(--accent-hover)}
+.btn-secondary{background:var(--surface);border-color:var(--border-strong);color:var(--text)}
+.btn-secondary:hover{background:var(--surface-3)}
+.btn-ghost{background:transparent;color:var(--text-2)}
+.btn-ghost:hover{background:var(--hover);color:var(--text)}
+.btn-danger{background:var(--danger);color:#fff}
+.btn-danger:hover{filter:brightness(1.06)}
+.btn-sm{height:28px;padding:0 10px;font-size:12px;border-radius:7px}
+.btn:focus-visible,.icon-btn:focus-visible,.nav-item:focus-visible,.theme-btn:focus-visible{outline:2px solid var(--ring);outline-offset:1px}
+.icon-btn{width:28px;height:28px;border:0;background:transparent;color:var(--text-2);border-radius:7px;display:inline-grid;place-items:center;cursor:pointer;flex:0 0 auto}
+.icon-btn:hover{background:var(--hover);color:var(--text)}
+.icon-btn.danger:hover{color:var(--danger-text);background:var(--danger-soft)}
+.link-arrow{display:inline-flex;align-items:center;gap:3px;font-size:12px;color:var(--text-2);cursor:pointer;border:0;background:none;padding:2px 4px;border-radius:5px}
+.link-arrow:hover{color:var(--text);background:var(--hover)}
+.input,.select,.textarea{height:32px;width:100%;border-radius:8px;border:1px solid var(--border-strong);background:var(--inset);color:var(--text);padding:0 10px;font-size:12.5px;outline:none}
+.textarea{height:auto;padding:8px 10px;resize:vertical;line-height:1.55}
+.input::placeholder,.textarea::placeholder{color:var(--text-3)}
+.input:hover,.select:hover,.textarea:hover{border-color:var(--text-3)}
+.input:focus,.select:focus,.textarea:focus{border-color:var(--accent);box-shadow:0 0 0 3px var(--ring)}
+.select{appearance:none;padding-right:26px;background-image:linear-gradient(45deg,transparent 50%,var(--text-3) 50%),linear-gradient(135deg,var(--text-3) 50%,transparent 50%);background-position:calc(100% - 14px) 13px,calc(100% - 10px) 13px;background-size:4px 4px,4px 4px;background-repeat:no-repeat}
+.search{position:relative;display:flex;align-items:center}
+.search svg{position:absolute;left:10px;width:14px;height:14px;color:var(--text-3);pointer-events:none}
+.search .input{padding-left:30px}
+.toolbar{display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:12px}
+.toolbar .grow{flex:1}
+.segmented{display:inline-flex;padding:2px;border-radius:9px;background:var(--surface-2);border:1px solid var(--border);gap:2px}
+.seg-btn{height:26px;padding:0 10px;border:0;border-radius:6px;background:transparent;color:var(--text-2);font-size:12px;cursor:pointer;white-space:nowrap;display:inline-flex;align-items:center;gap:6px}
+.seg-btn:hover{color:var(--text)}
+.seg-btn.active{background:var(--surface);color:var(--text);font-weight:500;box-shadow:0 1px 2px rgba(0,0,0,.12)}
+.seg-btn .n{color:var(--text-3);font-size:11px;font-variant-numeric:tabular-nums}
+.switch{position:relative;width:34px;height:20px;border-radius:999px;border:1px solid var(--border-strong);background:var(--surface-3);flex:0 0 auto;cursor:pointer;padding:0}
+.switch::after{content:"";position:absolute;top:2px;left:2px;width:14px;height:14px;border-radius:50%;background:#fff;box-shadow:0 1px 2px rgba(0,0,0,.25);transition:transform .14s ease}
+.switch.on{background:var(--accent);border-color:var(--accent)}
+.switch.on::after{transform:translateX(14px)}
+.switch-wrap{display:inline-flex;align-items:center;gap:8px;font-size:12.5px;color:var(--text-2)}
+
+/* ============ tags / images ============ */
+.tag{display:inline-flex;align-items:center;gap:5px;height:21px;padding:0 7px;border-radius:5px;font-size:11.5px;font-weight:500;line-height:1;white-space:nowrap}
+.tag .dot{width:6px;height:6px;border-radius:50%;background:currentColor;display:inline-block}
+.tag.live{color:var(--live-text);background:var(--live-soft)}
+.tag.ok{color:var(--ok-text);background:var(--ok-soft)}
+.tag.warn{color:var(--warn-text);background:var(--warn-soft)}
+.tag.danger{color:var(--danger-text);background:var(--danger-soft)}
+.tag.accent{color:var(--accent-text);background:var(--accent-soft)}
+.tag.neutral{color:var(--text-2);background:var(--surface-3)}
+.tag.outline{color:var(--text-2);border:1px solid var(--border-strong);background:transparent}
+.pulse .dot{animation:pulse 1.8s ease-in-out infinite}
+@keyframes pulse{0%,100%{opacity:1}50%{opacity:.35}}
+.cover{position:relative;border-radius:9px;overflow:hidden;background:var(--surface-2);aspect-ratio:16/9}
+.cover>img{width:100%;height:100%;object-fit:cover;display:block}
+.cover::after{content:"";position:absolute;inset:0;border-radius:inherit;box-shadow:inset 0 0 0 1px rgba(255,255,255,.08);pointer-events:none}
+.cover .ov{position:absolute;top:7px;left:7px;z-index:1}
+.cover .ov-r{position:absolute;top:7px;right:7px;z-index:1}
+.tag-glass{display:inline-flex;align-items:center;gap:5px;height:21px;padding:0 8px;border-radius:6px;font-size:11px;font-weight:500;color:#fff;background:rgba(10,12,16,.62);backdrop-filter:blur(6px)}
+.tag-glass .dot{width:6px;height:6px;border-radius:50%;background:var(--live);display:inline-block;animation:pulse 1.8s ease-in-out infinite}
+.tag-glass.rec .dot{background:#fff;animation:none;border-radius:2px}
+.cover-mini{width:52px;height:30px;border-radius:5px;overflow:hidden;background:var(--surface-2);flex:0 0 auto;position:relative}
+.cover-mini img{width:100%;height:100%;object-fit:cover;display:block}
+.cover-mini.ph,.cover-placeholder,.cover.ph{display:flex;align-items:center;justify-content:center;flex-direction:column;gap:4px;color:var(--text-3);background:var(--surface-2);border:1px dashed var(--border-strong);font-size:11px;text-align:center}
+.cover-placeholder{aspect-ratio:16/9;border-radius:9px}
+.cover.ph{aspect-ratio:16/9;border-radius:9px}
+.cover.ph svg,.cover-placeholder svg,.cover-mini.ph svg{width:18px;height:18px;opacity:.7}
+.cover.skeleton,.cover-mini.skeleton{background:linear-gradient(100deg,var(--surface-2) 20%,var(--surface-3) 40%,var(--surface-2) 60%);background-size:200% 100%;animation:shimmer 1.5s linear infinite;border:0}
+@keyframes shimmer{to{background-position:-200% 0}}
+.avatar{border-radius:50%;display:inline-grid;place-items:center;color:#fff;font-weight:600;flex:0 0 auto;background:linear-gradient(140deg,var(--a1,#5B7CFA),var(--a2,#3C4FD6));letter-spacing:0}
+.avatar.s20{width:20px;height:20px;font-size:10px}
+.avatar.s24{width:24px;height:24px;font-size:11px}
+.avatar.s28{width:28px;height:28px;font-size:12px}
+.avatar.s32{width:32px;height:32px;font-size:13px}
+.avatar.s40{width:40px;height:40px;font-size:16px}
+.avatar.s48{width:48px;height:48px;font-size:19px}
+.av-indigo{--a1:#6E7DF7;--a2:#4352CD}.av-blue{--a1:#56A2F5;--a2:#2C6EC9}.av-orange{--a1:#F0A25B;--a2:#C46A2B}.av-teal{--a1:#4DB8AE;--a2:#24857D}.av-slate{--a1:#8B98A9;--a2:#5B6675}.av-green{--a1:#6DBF85;--a2:#348A52}.av-rose{--a1:#EE86A0;--a2:#C34F6C}.av-violet{--a1:#A187F2;--a2:#6F52CC}
+.person{display:flex;align-items:center;gap:9px;min-width:0}
+.person .nm{font-weight:500;font-size:12.5px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.person .sub{font-size:11px;color:var(--text-3);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.ellip{white-space:nowrap;overflow:hidden;text-overflow:ellipsis;min-width:0}
+
+/* ============ panels / lists / tables ============ */
+.panel{background:var(--surface);border:1px solid var(--border);border-radius:12px;overflow:hidden}
+.panel-pad{padding:16px}
+.panel-head{display:flex;align-items:center;justify-content:space-between;gap:10px;padding:13px 16px 11px}
+.panel-title{font-size:13.5px;font-weight:600}
+.panel-sub{font-size:11.5px;color:var(--text-3);font-weight:400;margin-left:7px}
+.section{margin-top:22px}
+.section-head{display:flex;align-items:center;justify-content:space-between;gap:10px;margin-bottom:9px}
+.section-title{font-size:13.5px;font-weight:600}
+.section-sub{font-size:12px;color:var(--text-3);margin-left:7px;font-weight:400}
+.list{background:var(--surface);border:1px solid var(--border);border-radius:12px;overflow:hidden}
+.row{display:flex;align-items:center;gap:12px;padding:9px 14px;border-bottom:1px solid var(--border);min-height:46px}
+.row:last-child{border-bottom:0}
+.row:hover{background:var(--surface-2)}
+.row.clickable{cursor:pointer}
+.table-wrap{background:var(--surface);border:1px solid var(--border);border-radius:12px;overflow:hidden}
+.table{width:100%;border-collapse:collapse}
+.table th{font-size:11.5px;font-weight:500;color:var(--text-3);text-align:left;padding:9px 12px;background:var(--surface-2);border-bottom:1px solid var(--border);white-space:nowrap}
+.table td{padding:9px 12px;border-bottom:1px solid var(--border);font-size:12.5px;vertical-align:middle}
+.table tr:last-child td{border-bottom:0}
+.table tbody tr:hover td{background:var(--surface-2)}
+.table th.r,.table td.r{text-align:right}
+.table td.muted{color:var(--text-3)}
+.table td.nowrap,.table th.nowrap{white-space:nowrap}
+.table tr.selected td{background:var(--accent-soft)}
+.empty{padding:34px 20px;display:flex;flex-direction:column;align-items:center;gap:6px;color:var(--text-3);text-align:center}
+.empty svg{width:26px;height:26px;opacity:.6}
+.empty strong{font-size:13px;color:var(--text-2);font-weight:500}
+.muted{color:var(--text-3)}
+.small{font-size:11.5px}
+.divider{width:1px;height:12px;background:var(--border);display:inline-block}
+
+/* ============ overview ============ */
+.stat-strip{display:flex;align-items:stretch;background:var(--surface);border:1px solid var(--border);border-radius:12px;padding:13px 2px;margin-bottom:20px}
+.stat-item{flex:1;padding:0 18px;border-right:1px solid var(--border);min-width:0}
+.stat-item:last-child{border-right:0}
+.stat-label{font-size:12px;color:var(--text-2);display:flex;align-items:center;gap:6px}
+.stat-num{font-size:23px;line-height:30px;font-weight:600;font-variant-numeric:tabular-nums;margin-top:1px;display:flex;align-items:baseline;gap:6px}
+.stat-num small{font-size:11.5px;font-weight:400;color:var(--text-3)}
+.stat-num.live{color:var(--live-text)}.stat-num.ok{color:var(--ok-text)}.stat-num.warn{color:var(--warn-text)}.stat-num.accent{color:var(--accent-text)}
+.grow{flex:1}
+.row .nm{font-weight:500;font-size:12.5px}
+.lib-item .thumb.ph{display:flex;align-items:center;justify-content:center;color:var(--text-3);border:1px dashed var(--border-strong)}
+.live-grid{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:14px}
+.live-card{min-width:0}
+.live-card .cover{cursor:pointer}
+.live-card .body{padding:8px 2px 0}
+.live-card .title{font-size:12.5px;font-weight:500;margin-bottom:5px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.live-card .meta{display:flex;align-items:center;gap:6px;font-size:11.5px;color:var(--text-3);min-width:0}
+.live-card .meta .nm{color:var(--text-2);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.live-card .meta .dur{margin-left:auto;white-space:nowrap}
+.notice{display:flex;align-items:center;gap:10px;padding:9px 14px;border-radius:10px;background:var(--warn-soft);color:var(--warn-text);font-size:12.5px;margin-bottom:18px;border:1px solid transparent}
+.notice svg{width:16px;height:16px}
+.notice .grow{flex:1}
+
+/* ============ rooms ============ */
+.room-head,.room-row{display:grid;grid-template-columns:84px minmax(140px,1.15fr) 70px minmax(120px,1.4fr) 86px 50px 112px;gap:12px;align-items:center;padding:9px 14px}
+.room-head{font-size:11.5px;color:var(--text-3);background:var(--surface-2);border-bottom:1px solid var(--border);padding-top:8px;padding-bottom:8px}
+.room-row{border-bottom:1px solid var(--border);min-height:66px}
+.room-row:last-child{border-bottom:0}
+.room-row:hover{background:var(--surface-2)}
+.room-row .cover-thumb{width:84px;height:47px;border-radius:7px;overflow:hidden;background:var(--surface-2);position:relative;flex:0 0 auto}
+.room-row .cover-thumb img{width:100%;height:100%;object-fit:cover;display:block}
+.room-row .no-cover{font-size:11.5px;color:var(--text-3);display:flex;align-items:center;justify-content:center;width:84px;height:47px;border-radius:7px;background:var(--surface-2);border:1px dashed var(--border)}
+.room-row .title-cell{font-size:12.5px;color:var(--text-2);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.room-row .actions{display:flex;align-items:center;justify-content:flex-end;gap:4px}
+
+/* ============ monitor ============ */
+.mon-grid{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:14px;margin-bottom:8px}
+.mon-card{background:var(--surface);border:1px solid var(--border);border-radius:12px;overflow:hidden;min-width:0}
+.mon-card .cover{border-radius:0;aspect-ratio:16/9}
+.mon-card .body{padding:10px 12px 12px}
+.mon-card .title{font-size:13px;font-weight:600;line-height:19px;height:38px;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;margin-bottom:8px}
+.mon-card .who{display:flex;align-items:center;gap:7px;min-width:0;font-size:12px;color:var(--text-2)}
+.mon-card .who .dur{margin-left:auto;font-size:11px;color:var(--text-3);white-space:nowrap}
+.mon-card .foot{display:flex;align-items:center;justify-content:space-between;gap:8px;margin-top:10px;padding-top:9px;border-top:1px solid var(--border)}
+.mini-person{display:flex;align-items:center;gap:8px;min-width:0;flex:1}
+
+/* ============ tasks ============ */
+.task-row{display:flex;align-items:center;gap:14px;padding:14px 16px;border-bottom:1px solid var(--border)}
+.task-row:last-child{border-bottom:0}
+.task-main{display:flex;align-items:center;gap:10px;width:210px;min-width:0}
+.task-metric{display:flex;flex-direction:column;min-width:86px}
+.task-metric .k{font-size:11px;color:var(--text-3)}
+.task-metric .v{font-size:13px;font-weight:500;margin-top:1px}
+.task-metric .v.big{font-size:16px;line-height:22px;font-weight:600}
+.task-row .grow{flex:1}
+.bars{display:inline-flex;align-items:flex-end;gap:2px;height:14px}
+.bars i{width:3px;border-radius:1px;background:var(--live);opacity:.85;animation:bar 1s ease-in-out infinite}
+.bars i:nth-child(2){animation-delay:.15s}.bars i:nth-child(3){animation-delay:.3s}.bars i:nth-child(4){animation-delay:.45s}
+@keyframes bar{0%,100%{height:4px}50%{height:14px}}
+.progress{height:5px;border-radius:99px;background:var(--surface-3);overflow:hidden;width:120px}
+.progress>i{display:block;height:100%;border-radius:99px;background:var(--accent)}
+
+/* ============ library ============ */
+.lib-wrap{display:flex;gap:14px;align-items:flex-start}
+.lib-list{flex:1;min-width:0}
+.lib-item{display:flex;align-items:center;gap:12px;padding:10px 12px;border-bottom:1px solid var(--border);cursor:pointer}
+.lib-item:last-child{border-bottom:0}
+.lib-item:hover{background:var(--surface-2)}
+.lib-item.selected{background:var(--accent-soft)}
+.lib-item .thumb{width:92px;height:52px;border-radius:7px;overflow:hidden;background:var(--surface-2);flex:0 0 auto;position:relative}
+.lib-item .thumb img{width:100%;height:100%;object-fit:cover;display:block}
+.lib-item .info{min-width:0;flex:1}
+.lib-item .t{font-size:12.5px;font-weight:500;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.lib-item .m{font-size:11.5px;color:var(--text-3);margin-top:3px;display:flex;align-items:center;gap:6px;flex-wrap:wrap}
+.lib-side{width:300px;flex:0 0 300px;background:var(--surface);border:1px solid var(--border);border-radius:12px;overflow:hidden}
+.lib-side .cover{border-radius:0}
+.lib-side-body{padding:13px 14px 14px}
+.lib-side h3{margin:0 0 2px;font-size:14px;font-weight:600}
+.kv{display:grid;grid-template-columns:74px 1fr;gap:6px 10px;font-size:12px;margin:11px 0}
+.kv .k{color:var(--text-3)}
+.kv .v{color:var(--text-2);min-width:0;overflow-wrap:anywhere}
+.side-actions{display:flex;gap:8px;margin-top:12px}
+.side-actions .btn{flex:1}
+.lib-foot{display:flex;align-items:center;gap:10px;font-size:11.5px;color:var(--text-3);padding:9px 3px 0}
+
+/* ============ settings ============ */
+.settings-wrap{display:flex;gap:22px;align-items:flex-start}
+.set-nav{width:178px;flex:0 0 178px;display:flex;flex-direction:column;gap:2px;position:sticky;top:0}
+.set-nav-item{display:flex;align-items:center;gap:9px;height:34px;border:0;background:transparent;color:var(--text-2);font-size:12.5px;padding:0 10px;border-radius:8px;cursor:pointer;text-align:left;white-space:nowrap}
+.set-nav-item:hover{background:var(--hover);color:var(--text)}
+.set-nav-item.active{background:var(--nav-active);color:var(--text);font-weight:500}
+.set-nav-item.active svg{color:var(--accent-text)}
+.set-body{flex:1;min-width:0;max-width:760px}
+.set-pane{display:none}
+.set-pane.active{display:block}
+.form-card{background:var(--surface);border:1px solid var(--border);border-radius:12px;padding:2px 18px}
+.field{display:grid;grid-template-columns:190px minmax(0,1fr);gap:16px;padding:14px 0;border-bottom:1px solid var(--border);align-items:center}
+.field:last-child{border-bottom:0}
+.field.top{align-items:flex-start}
+.field-label{font-size:12.5px;font-weight:500}
+.field-help{font-size:11.5px;color:var(--text-3);margin-top:3px;line-height:1.55}
+.field-control{display:flex;align-items:center;gap:8px;min-width:0;flex-wrap:wrap}
+.field-control .input,.field-control .select{max-width:340px}
+.field-control .input.wide{max-width:420px}
+.form-note{font-size:12px;color:var(--text-3);margin:0 0 12px;line-height:1.6}
+.form-section-title{font-size:12px;font-weight:600;color:var(--text-2);margin:16px 0 2px}
+.theme-cards{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:10px;width:100%}
+.theme-card{border:1px solid var(--border-strong);border-radius:10px;padding:8px;cursor:pointer;background:var(--surface);text-align:left;color:var(--text)}
+.theme-card:hover{border-color:var(--text-3)}
+.theme-card.active{border-color:var(--accent);box-shadow:0 0 0 2px var(--ring)}
+.tc-prev{height:64px;border-radius:6px;overflow:hidden;position:relative;margin-bottom:8px;border:1px solid rgba(128,128,128,.18)}
+.tc-prev i{position:absolute;display:block}
+.tc-name{font-size:12px;font-weight:500}
+.tc-desc{font-size:11px;color:var(--text-3);margin-top:1px}
+.status-pill{display:inline-flex;align-items:center;gap:6px;font-size:12px;color:var(--ok-text)}
+.status-pill i{width:7px;height:7px;border-radius:50%;background:currentColor;display:inline-block}
+
+/* ============ automation / stats / logs ============ */
+.rule-row{display:flex;align-items:center;gap:12px;padding:12px 14px;border-bottom:1px solid var(--border)}
+.rule-row:last-child{border-bottom:0}
+.rule-row:hover{background:var(--surface-2)}
+.rule-main{flex:1;min-width:0}
+.rule-name{font-size:12.5px;font-weight:500;display:flex;align-items:center;gap:8px}
+.rule-meta{font-size:11.5px;color:var(--text-3);margin-top:3px;display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.rule-row.disabled .rule-name{color:var(--text-3)}
+.chart{display:flex;align-items:flex-end;gap:14px;height:168px;padding:12px 6px 0}
+.bar-col{flex:1;display:flex;flex-direction:column;align-items:center;gap:7px;height:100%;justify-content:flex-end}
+.bar-val{font-size:11px;color:var(--text-3)}
+.bar{width:100%;max-width:34px;border-radius:5px 5px 2px 2px;background:var(--accent);opacity:.85}
+.bar.today{opacity:1}
+.bar-label{font-size:11px;color:var(--text-3)}
+.rank-row{display:flex;align-items:center;gap:10px;padding:9px 0;border-bottom:1px solid var(--border)}
+.rank-row:last-child{border-bottom:0}
+.rank-bar{height:5px;border-radius:99px;background:var(--surface-3);flex:1;overflow:hidden}
+.rank-bar i{display:block;height:100%;background:var(--accent);border-radius:99px;opacity:.85}
+.rank-row > span:last-child{width:88px !important;white-space:nowrap;flex-shrink:0}
+.log-toolbar{display:flex;align-items:center;gap:8px;padding:10px 12px;border-bottom:1px solid var(--border);background:var(--surface-2)}
+.log-row{display:grid;grid-template-columns:64px 54px 76px minmax(0,1fr);gap:10px;align-items:baseline;padding:8px 14px;border-bottom:1px solid var(--border);font-size:12px}
+.log-row:last-child{border-bottom:0}
+.log-row:hover{background:var(--surface-2)}
+.log-time{color:var(--text-3);font-size:11.5px}
+.log-src{color:var(--text-3);font-size:11px}
+.log-msg{color:var(--text-2);overflow-wrap:anywhere}
+.log-row.warn .log-msg{color:var(--warn-text)}
+.log-row.error .log-msg{color:var(--danger-text)}
+.log-row .lv{font-weight:500;font-size:11px}
+.lv.info{color:var(--text-2)}.lv.warn{color:var(--warn-text)}.lv.error{color:var(--danger-text)}
+
+/* ============ about / system ============ */
+.about{max-width:620px;margin:6px auto 0}
+.about-hero{display:flex;align-items:center;gap:16px;padding:22px 22px 18px}
+.about-logo{width:52px;height:52px;border-radius:14px;background:linear-gradient(140deg,#4F8DF7,#8B5CF6);display:grid;place-items:center;color:#fff;flex:0 0 auto}
+.about-logo svg{width:26px;height:26px;stroke:#fff;stroke-width:1.8}
+.about h2{margin:0;font-size:18px;font-weight:600}
+.about .ver{font-size:12.5px;color:var(--text-2);margin-top:3px}
+.about .desc{font-size:12.5px;color:var(--text-2);line-height:1.7;padding:0 22px 18px;margin:0}
+.about .actions{display:flex;gap:8px;padding:0 22px 20px;flex-wrap:wrap}
+.swatches{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:10px}
+.sw{display:flex;align-items:center;gap:9px;font-size:11.5px;color:var(--text-2)}
+.sw i{width:28px;height:28px;border-radius:7px;border:1px solid var(--border);display:block;flex:0 0 auto}
+.demo-row{display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin-bottom:12px}
+.demo-block{padding:14px 16px;border-bottom:1px solid var(--border)}
+.demo-block:last-child{border-bottom:0}
+.demo-title{font-size:12px;font-weight:600;color:var(--text-2);margin-bottom:10px}
+.spec-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:14px}
+.spec-grid .panel{overflow:hidden}
+.note-list{margin:0;padding:0 0 0 18px;font-size:12.5px;color:var(--text-2);line-height:1.9}
+
+/* ============ modal / toast ============ */
+.modal-layer{position:fixed;inset:0;display:none;align-items:center;justify-content:center;z-index:50;background:var(--overlay);padding:24px}
+.modal-layer.show{display:flex}
+.modal{width:480px;max-width:100%;max-height:calc(100vh - 48px);background:var(--surface);border:1px solid var(--border);border-radius:13px;box-shadow:var(--shadow);display:flex;flex-direction:column;overflow:hidden}
+.modal.w400{width:400px}.modal.w520{width:520px}.modal.w560{width:560px}
+.modal-head{display:flex;align-items:flex-start;justify-content:space-between;gap:12px;padding:17px 18px 10px 20px}
+.modal-head h3{margin:0;font-size:15.5px;font-weight:600;line-height:22px}
+.modal-sub{font-size:12px;color:var(--text-2);margin-top:3px;line-height:1.55}
+.modal-body{padding:4px 20px 16px;overflow:auto}
+.modal-foot{display:flex;align-items:center;justify-content:flex-end;gap:8px;padding:12px 20px;border-top:1px solid var(--border);background:var(--surface-2)}
+.modal-foot .left{margin-right:auto;font-size:11.5px;color:var(--text-3)}
+.mfield{margin-bottom:12px}
+.mlabel{display:block;font-size:12px;font-weight:500;margin-bottom:5px}
+.mhelp{font-size:11.5px;color:var(--text-3);margin-top:5px;line-height:1.55}
+.result-card{display:flex;align-items:center;gap:11px;padding:11px 12px;border:1px solid var(--border);border-radius:10px;background:var(--surface-2);margin-bottom:12px}
+.kv-inline{display:grid;grid-template-columns:86px 1fr;gap:7px 12px;font-size:12.5px}
+.kv-inline .k{color:var(--text-3)}
+.code-box{background:var(--inset);border:1px solid var(--border);border-radius:8px;padding:10px 12px;font-family:"Cascadia Mono","JetBrains Mono",Consolas,monospace;font-size:11.5px;line-height:1.65;color:var(--text-2);white-space:pre-wrap;overflow-wrap:anywhere;max-height:150px;overflow:auto}
+.danger-box{display:flex;gap:10px;align-items:flex-start;font-size:12.5px;color:var(--text-2);line-height:1.65}
+.danger-icon{width:30px;height:30px;border-radius:50%;background:var(--danger-soft);color:var(--danger-text);display:grid;place-items:center;flex:0 0 auto}
+.toast{position:fixed;right:20px;bottom:20px;min-width:240px;max-width:360px;padding:10px 14px 10px 12px;border-radius:10px;border:1px solid var(--border);border-left:3px solid var(--ok);background:var(--surface);color:var(--text);box-shadow:var(--shadow);font-size:12.5px;display:flex;align-items:center;gap:9px;opacity:0;transform:translateY(8px);pointer-events:none;transition:all .18s ease;z-index:80}
+.toast.show{opacity:1;transform:none}
+.toast svg{width:16px;height:16px;color:var(--ok-text)}
+
+@media (max-width:1100px){
+  .sidebar{width:64px;flex-basis:64px;padding-left:6px;padding-right:6px}
+  .nav-label,.nav-group-title,.nav-count,.side-foot .foot-row,.theme-btn span{display:none}
+  .nav-item{justify-content:center;padding:0}
+  .theme-seg{flex-direction:column}
+  .view-scroll{padding:18px 18px 28px}
+  .live-grid,.mon-grid{grid-template-columns:repeat(3,minmax(0,1fr))}
+}
+@media (prefers-reduced-motion:reduce){
+  *{animation:none!important;transition:none!important}
+}
+</style>
+</head>
+<body>
+<svg style="display:none" aria-hidden="true">
+  <symbol id="i-play" viewBox="0 0 24 24"><path d="M7 5.5v13l11-6.5z"/></symbol>
+  <symbol id="i-home" viewBox="0 0 24 24"><path d="M4 10.5 12 4l8 6.5V20h-5.5v-6h-5v6H4z"/></symbol>
+  <symbol id="i-users" viewBox="0 0 24 24"><circle cx="9" cy="8" r="3.2"/><path d="M3.5 19.5c.6-3 2.8-4.7 5.5-4.7s4.9 1.7 5.5 4.7"/><path d="M16 5.6a3 3 0 0 1 0 5.8M17.5 15.5c1.7.5 2.8 1.9 3.1 4"/></symbol>
+  <symbol id="i-live" viewBox="0 0 24 24"><circle cx="12" cy="12" r="2.4"/><path d="M7.7 7.7a6 6 0 0 0 0 8.6M16.3 7.7a6 6 0 0 1 0 8.6M4.8 4.8a10 10 0 0 0 0 14.4M19.2 4.8a10 10 0 0 1 0 14.4"/></symbol>
+  <symbol id="i-record" viewBox="0 0 24 24"><rect x="3" y="6" width="13" height="12" rx="2.5"/><path d="m16 10.5 4.5-2.5v8L16 13.5z"/></symbol>
+  <symbol id="i-history" viewBox="0 0 24 24"><circle cx="12" cy="12" r="8.2"/><path d="M12 7.5V12l3 2"/></symbol>
+  <symbol id="i-package" viewBox="0 0 24 24"><path d="M4 8.2 12 4l8 4.2v7.6L12 20l-8-4.2z"/><path d="M4 8.2 12 12l8-3.8M12 12v8"/></symbol>
+  <symbol id="i-folder" viewBox="0 0 24 24"><path d="M3.5 7.5A1.5 1.5 0 0 1 5 6h4l2 2.2h8a1.5 1.5 0 0 1 1.5 1.5v7.8A1.5 1.5 0 0 1 19 19H5a1.5 1.5 0 0 1-1.5-1.5z"/></symbol>
+  <symbol id="i-bolt" viewBox="0 0 24 24"><path d="M13 3 5 13.5h6L10 21l8-10.5h-6z"/></symbol>
+  <symbol id="i-chart" viewBox="0 0 24 24"><path d="M4 20V4M4 20h16"/><path d="M8 16v-4M12 16V8M16 16v-6M20 16V6"/></symbol>
+  <symbol id="i-log" viewBox="0 0 24 24"><path d="M6 3.5h9l3.5 3.5v13.5H6z"/><path d="M9 10h6M9 13.5h6M9 17h4"/></symbol>
+  <symbol id="i-settings" viewBox="0 0 24 24"><path d="M4 7h10M18 7h2M4 17h2M10 17h10M4 12h5M13 12h7"/><circle cx="16" cy="7" r="2"/><circle cx="8" cy="17" r="2"/><circle cx="11" cy="12" r="2"/></symbol>
+  <symbol id="i-info" viewBox="0 0 24 24"><circle cx="12" cy="12" r="8.6"/><path d="M12 11v5M12 8.2v.2"/></symbol>
+  <symbol id="i-auto" viewBox="0 0 24 24"><rect x="3.5" y="4.5" width="17" height="12.5" rx="2"/><path d="M9 20h6M12 17v3M8 10.5l2 2 2.4-2.6 2.2 2.2 1.4-1.4"/></symbol>
+  <symbol id="i-sun" viewBox="0 0 24 24"><circle cx="12" cy="12" r="3.6"/><path d="M12 3v2M12 19v2M3 12h2M19 12h2M5.6 5.6 7 7M17 17l1.4 1.4M18.4 5.6 17 7M7 17l-1.4 1.4"/></symbol>
+  <symbol id="i-moon" viewBox="0 0 24 24"><path d="M19.5 14.6A7.8 7.8 0 0 1 9.4 4.5a8 8 0 1 0 10.1 10.1z"/></symbol>
+  <symbol id="i-search" viewBox="0 0 24 24"><circle cx="10.8" cy="10.8" r="6.3"/><path d="m15.5 15.5 4.2 4.2"/></symbol>
+  <symbol id="i-plus" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></symbol>
+  <symbol id="i-refresh" viewBox="0 0 24 24"><path d="M19.5 12a7.5 7.5 0 1 1-2.2-5.3M19.5 4.5v4.2h-4.2"/></symbol>
+  <symbol id="i-open" viewBox="0 0 24 24"><path d="M13 5h6v6M19 5l-8.5 8.5M10 6H5v13h13v-5"/></symbol>
+  <symbol id="i-edit" viewBox="0 0 24 24"><path d="M4.5 19.5h4l10-10-4-4-10 10z"/><path d="m13 7 4 4"/></symbol>
+  <symbol id="i-more" viewBox="0 0 24 24"><circle cx="5" cy="12" r="1.2" fill="currentColor" stroke="none"/><circle cx="12" cy="12" r="1.2" fill="currentColor" stroke="none"/><circle cx="19" cy="12" r="1.2" fill="currentColor" stroke="none"/></symbol>
+  <symbol id="i-x" viewBox="0 0 24 24"><path d="m6 6 12 12M18 6 6 18"/></symbol>
+  <symbol id="i-check" viewBox="0 0 24 24"><path d="m5 12.5 4.5 4.5L19 7.5"/></symbol>
+  <symbol id="i-alert" viewBox="0 0 24 24"><path d="M12 4 3.5 19h17z"/><path d="M12 9.5v4.5M12 16.8v.2"/></symbol>
+  <symbol id="i-image" viewBox="0 0 24 24"><rect x="3.5" y="4.5" width="17" height="15" rx="2"/><circle cx="8.5" cy="9.5" r="1.5"/><path d="m5 17 4.5-4 3.2 2.8 2.8-2.3 3.5 3.5"/></symbol>
+  <symbol id="i-stop" viewBox="0 0 24 24"><rect x="6" y="6" width="12" height="12" rx="1.5"/></symbol>
+  <symbol id="i-clock" viewBox="0 0 24 24"><circle cx="12" cy="12" r="8.4"/><path d="M12 7.5V12l3 2"/></symbol>
+  <symbol id="i-eye" viewBox="0 0 24 24"><path d="M3 12s3.4-5.5 9-5.5S21 12 21 12s-3.4 5.5-9 5.5S3 12 3 12z"/><circle cx="12" cy="12" r="2.4"/></symbol>
+  <symbol id="i-trash" viewBox="0 0 24 24"><path d="M5 7h14M9 7V5h6v2M7 7l1 12h8l1-12"/></symbol>
+  <symbol id="i-minus" viewBox="0 0 24 24"><path d="M5 12h14"/></symbol>
+  <symbol id="i-max" viewBox="0 0 24 24"><rect x="5" y="5" width="14" height="14" rx="1.4"/></symbol>
+  <symbol id="i-cloud" viewBox="0 0 24 24"><path d="M7 18h10a3.5 3.5 0 0 0 .5-6.96A5.5 5.5 0 0 0 6.7 9.6 4.2 4.2 0 0 0 7 18z"/></symbol>
+  <symbol id="i-shield" viewBox="0 0 24 24"><path d="M12 3.5 19 6v5.5c0 4.3-2.8 7.4-7 9-4.2-1.6-7-4.7-7-9V6z"/><path d="m9 12 2.2 2.2L15 10.5"/></symbol>
+  <symbol id="i-folder2" viewBox="0 0 24 24"><path d="M3.5 7.5A1.5 1.5 0 0 1 5 6h4l2 2.2h8a1.5 1.5 0 0 1 1.5 1.5v7.8A1.5 1.5 0 0 1 19 19H5a1.5 1.5 0 0 1-1.5-1.5z"/></symbol>
+  <symbol id="i-chev" viewBox="0 0 24 24"><path d="m9 6 6 6-6 6"/></symbol>
+</svg>
+<div class="window">
+  <header class="titlebar">
+    <div class="brand">
+      <span class="logo"><svg viewBox="0 0 24 24"><path d="M8 6.5v11l9-5.5z" fill="#fff" stroke="none"/></svg></span>
+      <span>抖音直播录制</span>
+    </div>
+    <div class="global-status" aria-label="全局运行状态">
+      <span class="gs-dot"></span><span>运行中</span>
+      <span class="gs-sep"></span><span>4 个直播</span>
+      <span class="gs-sep"></span><span class="gs-live"><i></i>2 路录制中</span>
+    </div>
+    <div class="drag"></div>
+    <span class="proto-chip">设计原型 · 模拟数据</span>
+    <div class="win-btns">
+      <button class="win-btn" data-proto-window="最小化" aria-label="最小化"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor"><path d="M5 12h14"/></svg></button>
+      <button class="win-btn" data-proto-window="最大化" aria-label="最大化"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor"><rect x="5" y="5" width="14" height="14" rx="1.2"/></svg></button>
+      <button class="win-btn close" data-proto-window="关闭" aria-label="关闭"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor"><path d="m6 6 12 12M18 6 6 18"/></svg></button>
+    </div>
+  </header>
+  <div class="app">
+    <aside class="sidebar">
+      <nav class="nav-scroll" aria-label="主导航">
+        <div class="nav-group">
+          <div class="nav-item active" data-view="overview"><svg class="i"><use href="#i-home"/></svg><span class="nav-label">总览</span></div>
+        </div>
+        <div class="nav-group">
+          <div class="nav-group-title">直播</div>
+          <div class="nav-item" data-view="rooms"><svg class="i"><use href="#i-users"/></svg><span class="nav-label">主播管理</span><span class="nav-count">8</span></div>
+          <div class="nav-item" data-view="monitor"><svg class="i"><use href="#i-live"/></svg><span class="nav-label">直播监控</span><span class="nav-count live">4</span></div>
+          <div class="nav-item" data-view="tasks"><svg class="i"><use href="#i-record"/></svg><span class="nav-label">录制任务</span><span class="nav-count live">2</span></div>
+          <div class="nav-item" data-view="history"><svg class="i"><use href="#i-history"/></svg><span class="nav-label">录制历史</span></div>
+        </div>
+        <div class="nav-group">
+          <div class="nav-group-title">媒体</div>
+          <div class="nav-item" data-view="autoproc"><svg class="i"><use href="#i-package"/></svg><span class="nav-label">自动封装</span><span class="nav-count">1</span></div>
+          <div class="nav-item" data-view="library"><svg class="i"><use href="#i-folder"/></svg><span class="nav-label">录制库</span></div>
+          <div class="nav-item" data-view="automation"><svg class="i"><use href="#i-bolt"/></svg><span class="nav-label">自动化</span></div>
+          <div class="nav-item" data-view="stats"><svg class="i"><use href="#i-chart"/></svg><span class="nav-label">统计</span></div>
+        </div>
+        <div class="nav-group">
+          <div class="nav-group-title">系统</div>
+          <div class="nav-item" data-view="logs"><svg class="i"><use href="#i-log"/></svg><span class="nav-label">运行日志</span></div>
+          <div class="nav-item" data-view="settings"><svg class="i"><use href="#i-settings"/></svg><span class="nav-label">设置</span></div>
+          <div class="nav-item" data-view="about"><svg class="i"><use href="#i-info"/></svg><span class="nav-label">关于</span></div>
+        </div>
+      </nav>
+      <div class="side-foot">
+        <div class="theme-seg" role="group" aria-label="外观主题">
+          <button class="theme-btn" data-theme-mode="system" title="跟随系统" aria-label="跟随系统"><svg class="i"><use href="#i-auto"/></svg><span>系统</span></button>
+          <button class="theme-btn" data-theme-mode="light" title="浅色主题" aria-label="浅色主题"><svg class="i"><use href="#i-sun"/></svg><span>浅色</span></button>
+          <button class="theme-btn active" data-theme-mode="dark" title="深色主题" aria-label="深色主题"><svg class="i"><use href="#i-moon"/></svg><span>深色</span></button>
+        </div>
+        <div class="foot-row">
+          <span>v1.1.1-rc.2</span>
+          <button class="link-btn" data-view="system">设计规范（原型）</button>
+        </div>
+      </div>
+    </aside>
+    <main class="main">
+      <div class="view-scroll" id="viewScroll">
+<!-- ================= 总览 ================= -->
+        <section class="view active" id="view-overview" data-view="overview">
+          <div class="page-head">
+            <div>
+              <h1>总览</h1>
+              <div class="page-desc">12月27日 周日 · 监控与录制运行正常</div>
+            </div>
+            <div class="page-actions">
+              <button class="btn btn-secondary"><svg class="i"><use href="#i-folder"/></svg>打开录制目录</button>
+              <button class="btn btn-primary" data-modal="add"><svg class="i"><use href="#i-plus"/></svg>添加主播</button>
+            </div>
+          </div>
+
+          <div class="stat-strip">
+            <div class="stat-item">
+              <div class="stat-label"><span class="dot" style="width:6px;height:6px;border-radius:50%;background:var(--live);display:inline-block"></span>正在直播</div>
+              <div class="stat-num live">4 <small>其中 2 路录制中</small></div>
+            </div>
+            <div class="stat-item">
+              <div class="stat-label">正在录制</div>
+              <div class="stat-num">2 <small>写入正常</small></div>
+            </div>
+            <div class="stat-item">
+              <div class="stat-label">今日录制</div>
+              <div class="stat-num">7 <small>场</small></div>
+            </div>
+            <div class="stat-item">
+              <div class="stat-label">需要留意</div>
+              <div class="stat-num warn">1 <small>自动封装失败</small></div>
+            </div>
+          </div>
+
+          <div class="notice">
+            <svg class="i"><use href="#i-alert"/></svg>
+            <span class="grow">自动封装失败 1 项：<strong>柒月</strong> · 12-27 11:15 录制 · 原始文件不受影响</span>
+            <button class="link-arrow" data-view="autoproc">查看详情<svg class="i" style="width:13px;height:13px"><use href="#i-chev"/></svg></button>
+          </div>
+
+          <div class="section-head">
+            <div><span class="section-title">正在直播</span><span class="section-sub">封面与直播标题来自直播监控，原型为模拟内容</span></div>
+            <button class="link-arrow" data-view="monitor">查看全部 8 位主播<svg class="i" style="width:13px;height:13px"><use href="#i-chev"/></svg></button>
+          </div>
+          <div class="live-grid" style="margin-bottom:22px">
+            <div class="live-card">
+              <div class="cover">
+                <img alt="夜航星 直播间封面（模拟）" src="https://media.doubao.com/space/api/box/stream/download/all_by_mount_point/ATOJbKEdLov9k2xgSVCch1PrnsX">
+                <span class="ov tag-glass"><i class="dot"></i>直播中</span>
+                <span class="ov-r tag-glass rec"><i class="dot"></i>录制中</span>
+              </div>
+              <div class="body">
+                <div class="title">今晚只唱慢歌，点歌请留言</div>
+                <div class="meta"><span class="avatar s20 av-indigo">夜</span><span class="nm">夜航星</span><span class="dur mono">01:24:36</span></div>
+              </div>
+            </div>
+            <div class="live-card">
+              <div class="cover">
+                <img alt="小屿同学 直播间封面（模拟）" src="https://media.doubao.com/space/api/box/stream/download/all_by_mount_point/UspCbCjfAoMUaBxKl0pcQn7cnrg">
+                <span class="ov tag-glass"><i class="dot"></i>直播中</span>
+                <span class="ov-r tag-glass rec"><i class="dot"></i>录制中</span>
+              </div>
+              <div class="body">
+                <div class="title">新赛季上分，晚场五排</div>
+                <div class="meta"><span class="avatar s20 av-blue">屿</span><span class="nm">小屿同学</span><span class="dur mono">00:42:10</span></div>
+              </div>
+            </div>
+            <div class="live-card">
+              <div class="cover">
+                <img alt="山茶小馆 直播间封面（模拟）" src="https://media.doubao.com/space/api/box/stream/download/all_by_mount_point/QqzvbdJWKo2lgwxVDhcc7jwFnBd">
+                <span class="ov tag-glass"><i class="dot"></i>直播中</span>
+              </div>
+              <div class="body">
+                <div class="title">冬夜里的一锅番茄牛腩</div>
+                <div class="meta"><span class="avatar s20 av-orange">山</span><span class="nm">山茶小馆</span><span class="dur mono">00:18:05</span></div>
+              </div>
+            </div>
+            <div class="live-card">
+              <div class="cover">
+                <img alt="晚风电台 直播间封面（模拟）" src="https://media.doubao.com/space/api/box/stream/download/all_by_mount_point/BgcBbEp7hoJvIOxbeKfc3RFInNe">
+                <span class="ov tag-glass"><i class="dot"></i>直播中</span>
+              </div>
+              <div class="body">
+                <div class="title">陪你写作业 · 安静聊天</div>
+                <div class="meta"><span class="avatar s20 av-teal">晚</span><span class="nm">晚风电台</span><span class="dur mono">00:05:12</span></div>
+              </div>
+            </div>
+          </div>
+
+          <div class="section-head">
+            <div><span class="section-title">最近录制</span><span class="section-sub">今天完成的录制与封装进度</span></div>
+            <button class="link-arrow" data-view="history">查看录制历史<svg class="i" style="width:13px;height:13px"><use href="#i-chev"/></svg></button>
+          </div>
+          <div class="table-wrap">
+            <table class="table">
+              <thead><tr><th>主播</th><th>开始时间</th><th>时长</th><th>大小</th><th>自动封装</th><th style="width:64px"></th></tr></thead>
+              <tbody>
+                <tr>
+                  <td><div class="person"><span class="avatar s28 av-green">木</span><span class="nm">木子李</span></div></td>
+                  <td class="mono muted">12-27 18:40</td><td class="mono">45:10</td><td class="mono">480 MB</td>
+                  <td><span class="tag accent">封装中 64%</span></td>
+                  <td class="r"><button class="icon-btn" title="打开文件"><svg class="i"><use href="#i-open"/></svg></button></td>
+                </tr>
+                <tr>
+                  <td><div class="person"><span class="avatar s28 av-violet">北</span><span class="nm">北岛</span></div></td>
+                  <td class="mono muted">12-27 17:02</td><td class="mono">1:12:40</td><td class="mono">1.2 GB</td>
+                  <td><span class="tag neutral">待封装</span></td>
+                  <td class="r"><button class="icon-btn" title="打开文件"><svg class="i"><use href="#i-open"/></svg></button></td>
+                </tr>
+                <tr>
+                  <td><div class="person"><span class="avatar s28 av-slate">澈</span><span class="nm">阿澈</span></div></td>
+                  <td class="mono muted">12-27 14:05</td><td class="mono">58:20</td><td class="mono">702 MB</td>
+                  <td><span class="tag ok"><i class="dot"></i>已完成</span></td>
+                  <td class="r"><button class="icon-btn" title="打开文件"><svg class="i"><use href="#i-open"/></svg></button></td>
+                </tr>
+                <tr>
+                  <td><div class="person"><span class="avatar s28 av-rose">柒</span><span class="nm">柒月</span></div></td>
+                  <td class="mono muted">12-27 11:15</td><td class="mono">1:05:00</td><td class="mono">950 MB</td>
+                  <td><span class="tag danger"><i class="dot"></i>封装失败</span></td>
+                  <td class="r"><button class="icon-btn" title="打开文件"><svg class="i"><use href="#i-open"/></svg></button></td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+        </section>
+
+        <!-- ================= 主播管理 ================= -->
+        <section class="view" id="view-rooms" data-view="rooms">
+          <div class="page-head">
+            <div>
+              <h1>主播管理</h1>
+              <div class="page-desc">管理已添加的主播、监控开关与自动录制策略</div>
+            </div>
+            <div class="page-actions">
+              <button class="btn btn-secondary"><svg class="i"><use href="#i-folder"/></svg>打开录制目录</button>
+              <button class="btn btn-primary" data-modal="add"><svg class="i"><use href="#i-plus"/></svg>添加主播</button>
+            </div>
+          </div>
+          <div class="toolbar">
+            <div class="search" style="width:240px"><svg class="i"><use href="#i-search"/></svg><input class="input" placeholder="搜索主播昵称或房间号"></div>
+            <div class="segmented" data-filter="rooms">
+              <button class="seg-btn active" data-value="all">全部 <span class="n">8</span></button>
+              <button class="seg-btn" data-value="live">直播中 <span class="n">4</span></button>
+              <button class="seg-btn" data-value="recording">录制中 <span class="n">2</span></button>
+              <button class="seg-btn" data-value="offline">未开播 <span class="n">4</span></button>
+            </div>
+            <div class="grow"></div>
+            <span class="switch-wrap"><span>新主播默认自动监控</span><button class="switch on" aria-label="新主播默认自动监控"></button></span>
+          </div>
+
+          <div class="panel">
+            <div class="room-head">
+              <span>直播封面</span><span>主播</span><span>直播状态</span><span>直播标题</span><span>录制状态</span><span title="监控开关">监控</span><span style="text-align:right">操作</span>
+            </div>
+            <div id="roomsList">
+              <div class="room-row" data-state="recording" data-live="1">
+                <div class="cover-thumb"><img alt="夜航星直播封面（模拟）" src="https://media.doubao.com/space/api/box/stream/download/all_by_mount_point/ATOJbKEdLov9k2xgSVCch1PrnsX"></div>
+                <div class="person"><span class="avatar s32 av-indigo">夜</span><div style="min-width:0"><div class="nm">夜航星</div><div class="sub mono">80001234</div></div></div>
+                <div><span class="tag live"><i class="dot"></i>直播中</span></div>
+                <div class="title-cell" title="今晚只唱慢歌，点歌请留言">今晚只唱慢歌，点歌请留言</div>
+                <div><span class="tag live"><i class="dot"></i>录制中</span></div>
+                <div><button class="switch on" aria-label="夜航星 监控"></button></div>
+                <div class="actions"><button class="btn btn-ghost btn-sm">停止</button><button class="icon-btn" data-modal="confirm" title="更多操作"><svg class="i"><use href="#i-more"/></svg></button></div>
+              </div>
+              <div class="room-row" data-state="recording" data-live="1">
+                <div class="cover-thumb"><img alt="小屿同学直播封面（模拟）" src="https://media.doubao.com/space/api/box/stream/download/all_by_mount_point/UspCbCjfAoMUaBxKl0pcQn7cnrg"></div>
+                <div class="person"><span class="avatar s32 av-blue">屿</span><div style="min-width:0"><div class="nm">小屿同学</div><div class="sub mono">80004567</div></div></div>
+                <div><span class="tag live"><i class="dot"></i>直播中</span></div>
+                <div class="title-cell" title="新赛季上分，晚场五排">新赛季上分，晚场五排</div>
+                <div><span class="tag live"><i class="dot"></i>录制中</span></div>
+                <div><button class="switch on" aria-label="小屿同学 监控"></button></div>
+                <div class="actions"><button class="btn btn-ghost btn-sm">停止</button><button class="icon-btn" data-modal="confirm" title="更多操作"><svg class="i"><use href="#i-more"/></svg></button></div>
+              </div>
+              <div class="room-row" data-state="live" data-live="1">
+                <div class="cover-thumb"><img alt="山茶小馆直播封面（模拟）" src="https://media.doubao.com/space/api/box/stream/download/all_by_mount_point/QqzvbdJWKo2lgwxVDhcc7jwFnBd"></div>
+                <div class="person"><span class="avatar s32 av-orange">山</span><div style="min-width:0"><div class="nm">山茶小馆</div><div class="sub mono">80007890</div></div></div>
+                <div><span class="tag live"><i class="dot"></i>直播中</span></div>
+                <div class="title-cell" title="冬夜里的一锅番茄牛腩">冬夜里的一锅番茄牛腩</div>
+                <div><span class="tag neutral">未录制</span></div>
+                <div><button class="switch on" aria-label="山茶小馆 监控"></button></div>
+                <div class="actions"><button class="btn btn-secondary btn-sm">开始录制</button><button class="icon-btn" data-modal="confirm" title="更多操作"><svg class="i"><use href="#i-more"/></svg></button></div>
+              </div>
+              <div class="room-row" data-state="live" data-live="1">
+                <div class="cover-thumb"><img alt="晚风电台直播封面（模拟）" src="https://media.doubao.com/space/api/box/stream/download/all_by_mount_point/BgcBbEp7hoJvIOxbeKfc3RFInNe"></div>
+                <div class="person"><span class="avatar s32 av-teal">晚</span><div style="min-width:0"><div class="nm">晚风电台</div><div class="sub mono">80003210</div></div></div>
+                <div><span class="tag live"><i class="dot"></i>直播中</span></div>
+                <div class="title-cell" title="陪你写作业 · 安静聊天">陪你写作业 · 安静聊天</div>
+                <div><span class="tag neutral">未录制</span></div>
+                <div><button class="switch on" aria-label="晚风电台 监控"></button></div>
+                <div class="actions"><button class="btn btn-secondary btn-sm">开始录制</button><button class="icon-btn" data-modal="confirm" title="更多操作"><svg class="i"><use href="#i-more"/></svg></button></div>
+              </div>
+              <div class="room-row" data-state="offline" data-live="0">
+                <div class="no-cover">未开播</div>
+                <div class="person"><span class="avatar s32 av-slate">澈</span><div style="min-width:0"><div class="nm">阿澈</div><div class="sub mono">80006123</div></div></div>
+                <div><span class="tag neutral">未开播</span></div>
+                <div class="title-cell muted">—</div>
+                <div><span class="tag neutral">未录制</span></div>
+                <div><button class="switch on" aria-label="阿澈 监控"></button></div>
+                <div class="actions"><button class="btn btn-ghost btn-sm">编辑</button><button class="icon-btn" data-modal="confirm" title="更多操作"><svg class="i"><use href="#i-more"/></svg></button></div>
+              </div>
+              <div class="room-row" data-state="offline" data-live="0">
+                <div class="no-cover">未开播</div>
+                <div class="person"><span class="avatar s32 av-green">木</span><div style="min-width:0"><div class="nm">木子李</div><div class="sub mono">80009001</div></div></div>
+                <div><span class="tag neutral">未开播</span></div>
+                <div class="title-cell muted">—</div>
+                <div><span class="tag neutral">未录制</span></div>
+                <div><button class="switch on" aria-label="木子李 监控"></button></div>
+                <div class="actions"><button class="btn btn-ghost btn-sm">编辑</button><button class="icon-btn" data-modal="confirm" title="更多操作"><svg class="i"><use href="#i-more"/></svg></button></div>
+              </div>
+              <div class="room-row" data-state="offline" data-live="0">
+                <div class="no-cover">未开播</div>
+                <div class="person"><span class="avatar s32 av-rose">柒</span><div style="min-width:0"><div class="nm">柒月</div><div class="sub mono">80002245</div></div></div>
+                <div><span class="tag neutral">未开播</span></div>
+                <div class="title-cell muted">—</div>
+                <div><span class="tag neutral">未录制</span></div>
+                <div><button class="switch on" aria-label="柒月 监控"></button></div>
+                <div class="actions"><button class="btn btn-ghost btn-sm">编辑</button><button class="icon-btn" data-modal="confirm" title="更多操作"><svg class="i"><use href="#i-more"/></svg></button></div>
+              </div>
+              <div class="room-row" data-state="offline" data-live="0">
+                <div class="no-cover">未开播</div>
+                <div class="person"><span class="avatar s32 av-violet">北</span><div style="min-width:0"><div class="nm">北岛</div><div class="sub mono">80005568</div></div></div>
+                <div><span class="tag neutral">已暂停</span></div>
+                <div class="title-cell muted">—</div>
+                <div><span class="tag neutral">未录制</span></div>
+                <div><button class="switch" aria-label="北岛 监控"></button></div>
+                <div class="actions"><button class="btn btn-ghost btn-sm">编辑</button><button class="icon-btn" data-modal="confirm" title="更多操作"><svg class="i"><use href="#i-more"/></svg></button></div>
+              </div>
+            </div>
+          </div>
+          <div class="inline-note" style="margin-top:10px">正在直播的主播显示当前直播间封面；未开播时仅显示头像与状态，不显示空白封面。头像与封面为两类独立图片。</div>
+        </section>
+
+        <!-- ================= 直播监控 ================= -->
+        <section class="view" id="view-monitor" data-view="monitor">
+          <div class="page-head">
+            <div>
+              <h1>直播监控</h1>
+              <div class="page-desc">查看所有主播的直播状态与当前直播间封面</div>
+            </div>
+            <div class="page-actions"><span class="inline-note">上次检查 21:40:02</span><button class="btn btn-secondary btn-sm"><svg class="i"><use href="#i-refresh"/></svg>刷新</button></div>
+          </div>
+          <div class="toolbar">
+            <div class="segmented" data-filter="monitor">
+              <button class="seg-btn active" data-value="all">全部 <span class="n">8</span></button>
+              <button class="seg-btn" data-value="live">直播中 <span class="n">4</span></button>
+              <button class="seg-btn" data-value="offline">未开播 <span class="n">4</span></button>
+            </div>
+            <div class="grow"></div>
+            <span class="inline-note">直播标题与封面来自最近一次监控解析</span>
+          </div>
+
+          <div id="monLive">
+            <div class="section-head"><div><span class="section-title">正在直播</span><span class="section-sub">4 位主播正在直播，2 路录制中</span></div></div>
+            <div class="mon-grid">
+              <div class="mon-card">
+                <div class="cover">
+                  <img alt="夜航星 直播间封面（模拟）" src="https://media.doubao.com/space/api/box/stream/download/all_by_mount_point/ATOJbKEdLov9k2xgSVCch1PrnsX">
+                  <span class="ov tag-glass"><i class="dot"></i>直播中</span>
+                  <span class="ov-r tag-glass rec"><i class="dot"></i>录制中</span>
+                </div>
+                <div class="body">
+                  <div class="title">今晚只唱慢歌，点歌请留言</div>
+                  <div class="who"><span class="avatar s24 av-indigo">夜</span><span class="ellip">夜航星</span><span class="dur mono">已直播 01:24:36</span></div>
+                  <div class="foot"><span class="tag live"><i class="dot"></i>录制中</span><button class="btn btn-ghost btn-sm">停止</button></div>
+                </div>
+              </div>
+              <div class="mon-card">
+                <div class="cover">
+                  <img alt="小屿同学 直播间封面（模拟）" src="https://media.doubao.com/space/api/box/stream/download/all_by_mount_point/UspCbCjfAoMUaBxKl0pcQn7cnrg">
+                  <span class="ov tag-glass"><i class="dot"></i>直播中</span>
+                  <span class="ov-r tag-glass rec"><i class="dot"></i>录制中</span>
+                </div>
+                <div class="body">
+                  <div class="title">新赛季上分，晚场五排</div>
+                  <div class="who"><span class="avatar s24 av-blue">屿</span><span class="ellip">小屿同学</span><span class="dur mono">已直播 00:42:10</span></div>
+                  <div class="foot"><span class="tag live"><i class="dot"></i>录制中</span><button class="btn btn-ghost btn-sm">停止</button></div>
+                </div>
+              </div>
+              <div class="mon-card">
+                <div class="cover">
+                  <img alt="山茶小馆 直播间封面（模拟）" src="https://media.doubao.com/space/api/box/stream/download/all_by_mount_point/QqzvbdJWKo2lgwxVDhcc7jwFnBd">
+                  <span class="ov tag-glass"><i class="dot"></i>直播中</span>
+                </div>
+                <div class="body">
+                  <div class="title">冬夜里的一锅番茄牛腩</div>
+                  <div class="who"><span class="avatar s24 av-orange">山</span><span class="ellip">山茶小馆</span><span class="dur mono">已直播 00:18:05</span></div>
+                  <div class="foot"><span class="tag neutral">未录制</span><button class="btn btn-secondary btn-sm">开始录制</button></div>
+                </div>
+              </div>
+              <div class="mon-card">
+                <div class="cover">
+                  <img alt="晚风电台 直播间封面（模拟）" src="https://media.doubao.com/space/api/box/stream/download/all_by_mount_point/BgcBbEp7hoJvIOxbeKfc3RFInNe">
+                  <span class="ov tag-glass"><i class="dot"></i>直播中</span>
+                </div>
+                <div class="body">
+                  <div class="title">陪你写作业 · 安静聊天</div>
+                  <div class="who"><span class="avatar s24 av-teal">晚</span><span class="ellip">晚风电台</span><span class="dur mono">已直播 00:05:12</span></div>
+                  <div class="foot"><span class="tag neutral">未录制</span><button class="btn btn-secondary btn-sm">开始录制</button></div>
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <div id="monOffline">
+            <div class="section-head" style="margin-top:20px"><div><span class="section-title">未开播</span><span class="section-sub">保留头像与最近检查结果</span></div></div>
+            <div class="list">
+              <div class="row">
+                <span class="avatar s28 av-slate">澈</span><div style="min-width:110px"><div class="nm" style="font-weight:500;font-size:12.5px">阿澈</div><div class="small muted">18:42 曾开播 · 已录制 1 场</div></div>
+                <span class="tag neutral">未开播</span><span class="grow"></span><span class="small muted">21:39 已检查</span><button class="switch on" aria-label="阿澈 监控"></button>
+              </div>
+              <div class="row">
+                <span class="avatar s28 av-green">木</span><div style="min-width:110px"><div class="nm" style="font-weight:500;font-size:12.5px">木子李</div><div class="small muted">19:25 下播 · 已录制 1 场</div></div>
+                <span class="tag neutral">未开播</span><span class="grow"></span><span class="small muted">21:39 已检查</span><button class="switch on" aria-label="木子李 监控"></button>
+              </div>
+              <div class="row">
+                <span class="avatar s28 av-rose">柒</span><div style="min-width:110px"><div class="nm" style="font-weight:500;font-size:12.5px">柒月</div><div class="small muted">12:20 下播 · 已录制 1 场</div></div>
+                <span class="tag neutral">未开播</span><span class="grow"></span><span class="small muted">21:39 已检查</span><button class="switch on" aria-label="柒月 监控"></button>
+              </div>
+              <div class="row">
+                <span class="avatar s28 av-violet">北</span><div style="min-width:110px"><div class="nm" style="font-weight:500;font-size:12.5px">北岛</div><div class="small muted">18:14 下播 · 已录制 1 场</div></div>
+                <span class="tag neutral">已暂停</span><span class="grow"></span><span class="small muted">已停止监控</span><button class="switch" aria-label="北岛 监控"></button>
+              </div>
+            </div>
+          </div>
+          <div class="inline-note" style="margin-top:10px">已直播时长根据本次运行中首次确认“直播中”的时间计算，不代表抖音官方开播时间；重启软件后会重新计时。</div>
+        </section>
+
+        <!-- ================= 录制任务 ================= -->
+        <section class="view" id="view-tasks" data-view="tasks">
+          <div class="page-head">
+            <div>
+              <h1>录制任务</h1>
+              <div class="page-desc">2 路正在录制 · 今日已完成 5 路 · 失败 0 路</div>
+            </div>
+            <div class="page-actions">
+              <button class="btn btn-secondary"><svg class="i"><use href="#i-folder"/></svg>打开录制目录</button>
+            </div>
+          </div>
+
+          <div class="section-head"><div><span class="section-title">正在录制</span><span class="section-sub">每秒刷新写入情况</span></div></div>
+          <div class="panel" style="margin-bottom:20px">
+            <div class="task-row">
+              <div class="task-main"><span class="avatar s40 av-indigo">夜</span><div style="min-width:0"><div class="nm" style="font-weight:600;font-size:13px">夜航星</div><div class="small muted ellip">今晚只唱慢歌，点歌请留言</div></div></div>
+              <div class="task-metric"><span class="k">开始时间</span><span class="v mono">20:15</span></div>
+              <div class="task-metric"><span class="k">已录制时长</span><span class="v big mono">01:24:36</span></div>
+              <div class="task-metric"><span class="k">文件大小</span><span class="v mono">1.5 GB</span></div>
+              <div class="task-metric"><span class="k">写入速度</span><span class="v mono" style="display:flex;align-items:center;gap:7px">1.8 MB/s <span class="bars"><i></i><i></i><i></i><i></i></span></span></div>
+              <div class="grow"></div>
+              <button class="btn btn-secondary">停止录制</button>
+            </div>
+            <div class="task-row">
+              <div class="task-main"><span class="avatar s40 av-blue">屿</span><div style="min-width:0"><div class="nm" style="font-weight:600;font-size:13px">小屿同学</div><div class="small muted ellip">新赛季上分，晚场五排</div></div></div>
+              <div class="task-metric"><span class="k">开始时间</span><span class="v mono">20:58</span></div>
+              <div class="task-metric"><span class="k">已录制时长</span><span class="v big mono">00:42:10</span></div>
+              <div class="task-metric"><span class="k">文件大小</span><span class="v mono">612 MB</span></div>
+              <div class="task-metric"><span class="k">写入速度</span><span class="v mono" style="display:flex;align-items:center;gap:7px">1.2 MB/s <span class="bars"><i></i><i></i><i></i><i></i></span></span></div>
+              <div class="grow"></div>
+              <button class="btn btn-secondary">停止录制</button>
+            </div>
+          </div>
+
+          <div class="section-head"><div><span class="section-title">最近结束</span><span class="section-sub">今天较早完成的录制</span></div><button class="link-arrow" data-view="history">查看全部<svg class="i" style="width:13px;height:13px"><use href="#i-chev"/></svg></button></div>
+          <div class="table-wrap">
+            <table class="table">
+              <thead><tr><th>主播</th><th>开始时间</th><th>结束时间</th><th>时长</th><th>文件大小</th><th>状态</th><th>封装状态</th></tr></thead>
+              <tbody>
+                <tr><td><div class="person"><span class="avatar s24 av-green">木</span><span class="nm">木子李</span></div></td><td class="mono muted">18:40</td><td class="mono muted">19:25</td><td class="mono">45:10</td><td class="mono">480 MB</td><td><span class="tag ok"><i class="dot"></i>已完成</span></td><td><span class="tag accent">封装中 64%</span></td></tr>
+                <tr><td><div class="person"><span class="avatar s24 av-violet">北</span><span class="nm">北岛</span></div></td><td class="mono muted">17:02</td><td class="mono muted">18:14</td><td class="mono">1:12:40</td><td class="mono">1.2 GB</td><td><span class="tag ok"><i class="dot"></i>已完成</span></td><td><span class="tag neutral">待封装</span></td></tr>
+                <tr><td><div class="person"><span class="avatar s24 av-slate">澈</span><span class="nm">阿澈</span></div></td><td class="mono muted">14:05</td><td class="mono muted">15:03</td><td class="mono">58:20</td><td class="mono">702 MB</td><td><span class="tag ok"><i class="dot"></i>已完成</span></td><td><span class="tag ok"><i class="dot"></i>已完成</span></td></tr>
+                <tr><td><div class="person"><span class="avatar s24 av-rose">柒</span><span class="nm">柒月</span></div></td><td class="mono muted">11:15</td><td class="mono muted">12:20</td><td class="mono">1:05:00</td><td class="mono">950 MB</td><td><span class="tag ok"><i class="dot"></i>已完成</span></td><td><span class="tag danger"><i class="dot"></i>封装失败</span></td></tr>
+              </tbody>
+            </table>
+          </div>
+        </section>
+<!-- ================= 录制历史 ================= -->
+        <section class="view" id="view-history" data-view="history">
+          <div class="page-head">
+            <div>
+              <h1>录制历史</h1>
+              <div class="page-desc">查找、查看与管理历史录制；封面为录制开始时保存的快照</div>
+            </div>
+            <div class="page-actions">
+              <button class="btn btn-secondary"><svg class="i"><use href="#i-folder"/></svg>打开录制目录</button>
+            </div>
+          </div>
+          <div class="toolbar">
+            <div class="search" style="width:250px"><svg class="i"><use href="#i-search"/></svg><input class="input" placeholder="搜索主播、标题或文件名"></div>
+            <select class="select" style="width:128px" aria-label="录制状态"><option>全部状态</option><option>已完成</option><option>中断</option><option>失败</option></select>
+            <select class="select" style="width:136px" aria-label="封装状态"><option>全部封装状态</option><option>待封装</option><option>封装中</option><option>已完成</option><option>封装失败</option></select>
+            <div class="grow"></div>
+            <span class="inline-note">共 156 条</span>
+          </div>
+          <div class="table-wrap">
+            <table class="table">
+              <thead>
+                <tr><th style="width:68px">封面</th><th>主播</th><th>开始时间</th><th>结束时间</th><th>时长</th><th>大小</th><th>文件状态</th><th>封装状态</th><th style="width:84px">操作</th></tr>
+              </thead>
+              <tbody>
+                <tr>
+                  <td><div class="cover-mini ph" title="该场录制未保存封面"><svg class="i"><use href="#i-image"/></svg></div></td>
+                  <td><div class="person"><span class="avatar s24 av-green">木</span><span class="nm">木子李</span></div></td>
+                  <td class="mono muted">12-27 18:40</td><td class="mono muted">12-27 19:25</td><td class="mono">45:10</td><td class="mono">480 MB</td>
+                  <td><span class="muted">本地文件</span></td><td><span class="tag accent">封装中 64%</span></td>
+                  <td><button class="icon-btn" title="打开文件"><svg class="i"><use href="#i-open"/></svg></button><button class="icon-btn" title="定位文件"><svg class="i"><use href="#i-folder"/></svg></button></td>
+                </tr>
+                <tr>
+                  <td><div class="cover-mini ph" title="该场录制未保存封面"><svg class="i"><use href="#i-image"/></svg></div></td>
+                  <td><div class="person"><span class="avatar s24 av-violet">北</span><span class="nm">北岛</span></div></td>
+                  <td class="mono muted">12-27 17:02</td><td class="mono muted">12-27 18:14</td><td class="mono">1:12:40</td><td class="mono">1.2 GB</td>
+                  <td><span class="muted">本地文件</span></td><td><span class="tag neutral">待封装</span></td>
+                  <td><button class="icon-btn" title="打开文件"><svg class="i"><use href="#i-open"/></svg></button><button class="icon-btn" title="定位文件"><svg class="i"><use href="#i-folder"/></svg></button></td>
+                </tr>
+                <tr>
+                  <td><div class="cover-mini ph" title="该场录制未保存封面"><svg class="i"><use href="#i-image"/></svg></div></td>
+                  <td><div class="person"><span class="avatar s24 av-slate">澈</span><span class="nm">阿澈</span></div></td>
+                  <td class="mono muted">12-27 14:05</td><td class="mono muted">12-27 15:03</td><td class="mono">58:20</td><td class="mono">702 MB</td>
+                  <td><span class="muted">已归档</span></td><td><span class="tag ok"><i class="dot"></i>已完成</span></td>
+                  <td><button class="icon-btn" title="打开文件"><svg class="i"><use href="#i-open"/></svg></button><button class="icon-btn" title="定位文件"><svg class="i"><use href="#i-folder"/></svg></button></td>
+                </tr>
+                <tr>
+                  <td><div class="cover-mini ph" title="该场录制未保存封面"><svg class="i"><use href="#i-image"/></svg></div></td>
+                  <td><div class="person"><span class="avatar s24 av-rose">柒</span><span class="nm">柒月</span></div></td>
+                  <td class="mono muted">12-27 11:15</td><td class="mono muted">12-27 12:20</td><td class="mono">1:05:00</td><td class="mono">950 MB</td>
+                  <td><span class="muted">本地文件</span></td><td><span class="tag danger"><i class="dot"></i>封装失败</span></td>
+                  <td><button class="icon-btn" title="打开文件"><svg class="i"><use href="#i-open"/></svg></button><button class="icon-btn" title="定位文件"><svg class="i"><use href="#i-folder"/></svg></button></td>
+                </tr>
+                <tr>
+                  <td><div class="cover-mini" title="录制开始时保存的封面快照（模拟）"><img alt="山茶小馆 历史封面（模拟）" src="https://media.doubao.com/space/api/box/stream/download/all_by_mount_point/QqzvbdJWKo2lgwxVDhcc7jwFnBd"></div></td>
+                  <td><div class="person"><span class="avatar s24 av-orange">山</span><span class="nm">山茶小馆</span></div></td>
+                  <td class="mono muted">12-27 10:12</td><td class="mono muted">12-27 11:02</td><td class="mono">50:20</td><td class="mono">520 MB</td>
+                  <td><span class="muted">已归档</span></td><td><span class="tag ok"><i class="dot"></i>已完成</span></td>
+                  <td><button class="icon-btn" title="打开文件"><svg class="i"><use href="#i-open"/></svg></button><button class="icon-btn" title="定位文件"><svg class="i"><use href="#i-folder"/></svg></button></td>
+                </tr>
+                <tr>
+                  <td><div class="cover-mini" title="录制开始时保存的封面快照（模拟）"><img alt="夜航星 历史封面（模拟）" src="https://media.doubao.com/space/api/box/stream/download/all_by_mount_point/ATOJbKEdLov9k2xgSVCch1PrnsX"></div></td>
+                  <td><div class="person"><span class="avatar s24 av-indigo">夜</span><span class="nm">夜航星</span></div></td>
+                  <td class="mono muted">12-26 20:15</td><td class="mono muted">12-26 22:10</td><td class="mono">1:55:00</td><td class="mono">1.6 GB</td>
+                  <td><span class="muted">已归档</span></td><td><span class="tag ok"><i class="dot"></i>已完成</span></td>
+                  <td><button class="icon-btn" title="打开文件"><svg class="i"><use href="#i-open"/></svg></button><button class="icon-btn" title="定位文件"><svg class="i"><use href="#i-folder"/></svg></button></td>
+                </tr>
+                <tr>
+                  <td><div class="cover-mini" title="录制开始时保存的封面快照（模拟）"><img alt="小屿同学 历史封面（模拟）" src="https://media.doubao.com/space/api/box/stream/download/all_by_mount_point/UspCbCjfAoMUaBxKl0pcQn7cnrg"></div></td>
+                  <td><div class="person"><span class="avatar s24 av-blue">屿</span><span class="nm">小屿同学</span></div></td>
+                  <td class="mono muted">12-26 21:00</td><td class="mono muted">12-26 23:05</td><td class="mono">2:05:00</td><td class="mono">1.8 GB</td>
+                  <td><span class="muted">本地文件</span></td><td><span class="tag ok"><i class="dot"></i>已完成</span></td>
+                  <td><button class="icon-btn" title="打开文件"><svg class="i"><use href="#i-open"/></svg></button><button class="icon-btn" title="定位文件"><svg class="i"><use href="#i-folder"/></svg></button></td>
+                </tr>
+                <tr>
+                  <td><div class="cover-mini" title="录制开始时保存的封面快照（模拟）"><img alt="晚风电台 历史封面（模拟）" src="https://media.doubao.com/space/api/box/stream/download/all_by_mount_point/BgcBbEp7hoJvIOxbeKfc3RFInNe"></div></td>
+                  <td><div class="person"><span class="avatar s24 av-teal">晚</span><span class="nm">晚风电台</span></div></td>
+                  <td class="mono muted">12-25 21:30</td><td class="mono muted">12-25 23:02</td><td class="mono">1:32:00</td><td class="mono">1.3 GB</td>
+                  <td><span class="muted">已归档</span></td><td><span class="tag ok"><i class="dot"></i>已完成</span></td>
+                  <td><button class="icon-btn" title="打开文件"><svg class="i"><use href="#i-open"/></svg></button><button class="icon-btn" title="定位文件"><svg class="i"><use href="#i-folder"/></svg></button></td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+          <div class="inline-note" style="margin-top:10px">历史封面在录制开始时保存到本地，不依赖主播当前直播间封面；没有历史封面的旧记录显示统一的占位图。</div>
+        </section>
+
+        <!-- ================= 自动封装 ================= -->
+        <section class="view" id="view-autoproc" data-view="autoproc">
+          <div class="page-head">
+            <div>
+              <h1>自动封装</h1>
+              <div class="page-desc">录制完成后自动无损封装为 MP4 / MKV，始终保留原始文件</div>
+            </div>
+            <div class="page-actions"><span class="switch-wrap">自动封装 <button class="switch on" aria-label="自动封装"></button></span></div>
+          </div>
+
+          <div class="stat-strip">
+            <div class="stat-item"><div class="stat-label">待处理</div><div class="stat-num">1 <small>等待开始</small></div></div>
+            <div class="stat-item"><div class="stat-label">处理中</div><div class="stat-num accent">1 <small>木子李 · 64%</small></div></div>
+            <div class="stat-item"><div class="stat-label">已完成</div><div class="stat-num ok">5 <small>今天</small></div></div>
+            <div class="stat-item"><div class="stat-label">失败</div><div class="stat-num warn">1 <small>可重试</small></div></div>
+          </div>
+
+          <div class="table-wrap">
+            <table class="table">
+              <thead><tr><th>主播 / 录制文件</th><th>状态</th><th>触发</th><th>原始 → 输出</th><th>完成时间</th><th style="width:112px">操作</th></tr></thead>
+              <tbody>
+                <tr>
+                  <td><div class="person"><span class="avatar s24 av-violet">北</span><div style="min-width:0"><div class="nm">北岛</div><div class="sub mono">20261227_1702_北岛.mp4</div></div></div></td>
+                  <td><span class="tag neutral">待处理</span></td><td class="muted">自动</td><td class="mono muted">1.2 GB → —</td><td class="mono muted">—</td>
+                  <td><button class="btn btn-ghost btn-sm">详情</button></td>
+                </tr>
+                <tr>
+                  <td><div class="person"><span class="avatar s24 av-green">木</span><div style="min-width:0"><div class="nm">木子李</div><div class="sub mono">20261227_1840_木子李.mp4</div></div></div></td>
+                  <td><div style="display:flex;align-items:center;gap:8px"><span class="tag accent">处理中</span><span class="mono small muted">64%</span></div><div class="progress" style="margin-top:5px;width:110px"><i style="width:64%"></i></div></td>
+                  <td class="muted">自动</td><td class="mono muted">480 MB → 362 MB</td><td class="mono muted">19:25</td>
+                  <td><button class="btn btn-ghost btn-sm">详情</button></td>
+                </tr>
+                <tr>
+                  <td><div class="person"><span class="avatar s24 av-slate">澈</span><div style="min-width:0"><div class="nm">阿澈</div><div class="sub mono">20261227_1405_阿澈.mp4</div></div></div></td>
+                  <td><span class="tag ok"><i class="dot"></i>已完成</span></td><td class="muted">自动</td><td class="mono muted">702 MB → 518 MB</td><td class="mono muted">15:03</td>
+                  <td><button class="btn btn-ghost btn-sm" data-modal="post">详情</button></td>
+                </tr>
+                <tr>
+                  <td><div class="person"><span class="avatar s24 av-orange">山</span><div style="min-width:0"><div class="nm">山茶小馆</div><div class="sub mono">20261227_1012_山茶小馆.mp4</div></div></div></td>
+                  <td><span class="tag ok"><i class="dot"></i>已完成</span></td><td class="muted">自动</td><td class="mono muted">520 MB → 401 MB</td><td class="mono muted">11:03</td>
+                  <td><button class="btn btn-ghost btn-sm">详情</button></td>
+                </tr>
+                <tr>
+                  <td><div class="person"><span class="avatar s24 av-rose">柒</span><div style="min-width:0"><div class="nm">柒月</div><div class="sub mono">20261227_1115_柒月.mp4</div></div></div></td>
+                  <td><span class="tag danger"><i class="dot"></i>封装失败</span></td><td class="muted">自动</td><td class="mono muted">950 MB → —</td><td class="mono muted">12:20</td>
+                  <td style="white-space:nowrap"><button class="btn btn-ghost btn-sm">重试</button><button class="btn btn-ghost btn-sm" data-modal="post">详情</button></td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+          <div class="inline-note" style="margin-top:10px">封装失败不会改变录制完成状态，也不会影响原始录制文件；可从“详情”查看命令、退出码与日志后重试。</div>
+        </section>
+
+        <!-- ================= 录制库 ================= -->
+        <section class="view" id="view-library" data-view="library">
+          <div class="page-head">
+            <div>
+              <h1>录制库</h1>
+              <div class="page-desc">浏览、整理与查看录制文件，保留原有文件管理逻辑</div>
+            </div>
+            <div class="page-actions">
+              <button class="btn btn-secondary btn-sm"><svg class="i"><use href="#i-refresh"/></svg>刷新</button>
+              <button class="btn btn-secondary btn-sm"><svg class="i"><use href="#i-folder"/></svg>打开文件夹</button>
+              <button class="btn btn-secondary btn-sm"><svg class="i"><use href="#i-shield"/></svg>一致性检查</button>
+            </div>
+          </div>
+          <div class="toolbar">
+            <div class="search" style="width:240px"><svg class="i"><use href="#i-search"/></svg><input class="input" placeholder="搜索标题、主播、标签或文件名"></div>
+            <select class="select" style="width:116px" aria-label="日期范围"><option>全部时间</option><option>今天</option><option>近 7 天</option><option>近 30 天</option></select>
+            <select class="select" style="width:116px" aria-label="文件状态"><option>全部状态</option><option>本地文件</option><option>已归档</option><option>文件缺失</option></select>
+            <select class="select" style="width:116px" aria-label="归档"><option>归档：全部</option><option>已归档</option><option>未归档</option></select>
+            <select class="select" style="width:132px" aria-label="排序"><option>最新录制优先</option><option>文件最大优先</option><option>时长最长优先</option></select>
+          </div>
+          <div class="lib-wrap">
+            <div class="lib-list panel">
+              <div class="lib-item selected">
+                <div class="thumb"><img alt="夜航星 录制封面（模拟）" src="https://media.doubao.com/space/api/box/stream/download/all_by_mount_point/ATOJbKEdLov9k2xgSVCch1PrnsX"></div>
+                <div class="info">
+                  <div class="t">夜航星 · 12-26 晚场直播</div>
+                  <div class="m"><span class="mono">12-26 20:15</span><span>1:55:00</span><span>1.6 GB</span></div>
+                  <div class="m"><span class="tag neutral">已归档</span><span class="tag outline">收藏</span></div>
+                </div>
+              </div>
+              <div class="lib-item">
+                <div class="thumb"><img alt="山茶小馆 录制封面（模拟）" src="https://media.doubao.com/space/api/box/stream/download/all_by_mount_point/QqzvbdJWKo2lgwxVDhcc7jwFnBd"></div>
+                <div class="info">
+                  <div class="t">山茶小馆 · 冬夜番茄牛腩</div>
+                  <div class="m"><span class="mono">12-27 10:12</span><span>50:20</span><span>520 MB</span></div>
+                  <div class="m"><span class="tag neutral">已归档</span><span class="tag outline">美食</span></div>
+                </div>
+              </div>
+              <div class="lib-item">
+                <div class="thumb"><img alt="小屿同学 录制封面（模拟）" src="https://media.doubao.com/space/api/box/stream/download/all_by_mount_point/UspCbCjfAoMUaBxKl0pcQn7cnrg"></div>
+                <div class="info">
+                  <div class="t">小屿同学 · 新赛季五排</div>
+                  <div class="m"><span class="mono">12-26 21:00</span><span>2:05:00</span><span>1.8 GB</span></div>
+                  <div class="m"><span class="tag neutral">本地文件</span></div>
+                </div>
+              </div>
+              <div class="lib-item">
+                <div class="thumb ph"><svg class="i" style="width:16px;height:16px"><use href="#i-image"/></svg></div>
+                <div class="info">
+                  <div class="t">木子李 · 12-27 录制</div>
+                  <div class="m"><span class="mono">12-27 18:40</span><span>45:10</span><span>480 MB</span></div>
+                  <div class="m"><span class="tag neutral">本地文件</span></div>
+                </div>
+              </div>
+              <div class="lib-item">
+                <div class="thumb ph"><svg class="i" style="width:16px;height:16px"><use href="#i-image"/></svg></div>
+                <div class="info">
+                  <div class="t">柒月 · 12-27 录制</div>
+                  <div class="m"><span class="mono">12-27 11:15</span><span>1:05:00</span><span>950 MB</span></div>
+                  <div class="m"><span class="tag neutral">本地文件</span></div>
+                </div>
+              </div>
+            </div>
+
+            <aside class="lib-side">
+              <div class="cover">
+                <img alt="夜航星 录制封面快照（模拟）" src="https://media.doubao.com/space/api/box/stream/download/all_by_mount_point/ATOJbKEdLov9k2xgSVCch1PrnsX">
+                <span class="ov tag-glass">录制封面快照</span>
+              </div>
+              <div class="lib-side-body">
+                <h3>夜航星 · 12-26 晚场直播</h3>
+                <div class="small muted">MP4 · 1920×1080 · 已归档</div>
+                <div class="kv">
+                  <span class="k">主播</span><span class="v">夜航星</span>
+                  <span class="k">开始时间</span><span class="v mono">12-26 20:15</span>
+                  <span class="k">时长</span><span class="v mono">1:55:00</span>
+                  <span class="k">大小</span><span class="v mono">1.6 GB</span>
+                  <span class="k">文件名</span><span class="v mono small">20261226_2015_夜航星.mp4</span>
+                  <span class="k">录制封面</span><span class="v">已保存（录制开始时）</span>
+                </div>
+                <div style="display:flex;align-items:center;gap:6px;margin:8px 0 10px;flex-wrap:wrap">
+                  <span class="tag outline">慢歌</span><span class="tag outline">收藏</span>
+                  <button class="link-btn" style="margin-left:auto">编辑标签…</button>
+                </div>
+                <textarea class="textarea" rows="2" style="font-size:12px" aria-label="备注">慢歌专场，后半段音质很好。</textarea>
+                <div style="display:flex;align-items:center;gap:8px;margin-top:10px;padding-top:10px;border-top:1px solid var(--border)">
+                  <span class="avatar s32 av-indigo">夜</span>
+                  <div style="min-width:0;flex:1"><div style="font-size:12.5px;font-weight:500">夜航星</div><div class="small muted ellip">音乐主播 · 简介已填写</div></div>
+                  <button class="link-btn">主播档案…</button>
+                </div>
+                <div class="side-actions">
+                  <button class="btn btn-primary btn-sm"><svg class="i"><use href="#i-open"/></svg>打开文件</button>
+                  <button class="btn btn-secondary btn-sm"><svg class="i"><use href="#i-folder"/></svg>所在目录</button>
+                  <button class="icon-btn danger" title="删除所选"><svg class="i"><use href="#i-trash"/></svg></button>
+                </div>
+              </div>
+            </aside>
+          </div>
+          <div class="lib-foot"><span>已用 42.6 GB · 156 个文件</span><span class="divider"></span><span>最近一致性检查：今天 21:30 · 一致</span><span class="grow" style="flex:1"></span><span>原型数据</span></div>
+        </section>
+
+        <!-- ================= 自动化 ================= -->
+        <section class="view" id="view-automation" data-view="automation">
+          <div class="page-head">
+            <div>
+              <h1>自动化</h1>
+              <div class="page-desc">按时间段自动开始 / 暂停监控、录制或归档，规则由后台定时判断</div>
+            </div>
+            <div class="page-actions">
+              <button class="btn btn-secondary btn-sm"><svg class="i"><use href="#i-refresh"/></svg>刷新</button>
+              <button class="btn btn-primary" data-modal="rule"><svg class="i"><use href="#i-plus"/></svg>新增规则</button>
+            </div>
+          </div>
+
+          <div class="section-head"><div><span class="section-title">规则列表</span><span class="section-sub">4 条规则 · 3 条启用</span></div></div>
+          <div class="panel" style="margin-bottom:20px">
+            <div class="rule-row">
+              <div class="rule-main">
+                <div class="rule-name">夜间自动监控</div>
+                <div class="rule-meta"><span class="tag outline">监控时段</span><span>全部主播</span><span>每天 22:00 – 次日 02:00</span><span>优先级 10</span></div>
+              </div>
+              <button class="switch on" aria-label="启用 夜间自动监控"></button>
+              <button class="icon-btn" title="编辑" data-modal="rule"><svg class="i"><use href="#i-edit"/></svg></button>
+              <button class="icon-btn danger" title="删除" data-modal="confirm"><svg class="i"><use href="#i-trash"/></svg></button>
+            </div>
+            <div class="rule-row">
+              <div class="rule-main">
+                <div class="rule-name">周末自动录制</div>
+                <div class="rule-meta"><span class="tag outline">录制时段</span><span>小屿同学</span><span>周六、周日 10:00 – 23:30</span><span>优先级 5</span></div>
+              </div>
+              <button class="switch on" aria-label="启用 周末自动录制"></button>
+              <button class="icon-btn" title="编辑" data-modal="rule"><svg class="i"><use href="#i-edit"/></svg></button>
+              <button class="icon-btn danger" title="删除" data-modal="confirm"><svg class="i"><use href="#i-trash"/></svg></button>
+            </div>
+            <div class="rule-row disabled">
+              <div class="rule-main">
+                <div class="rule-name">工作日免打扰</div>
+                <div class="rule-meta"><span class="tag outline">暂停监控</span><span>夜航星</span><span>周一至周五 09:00 – 18:00</span><span>优先级 3</span></div>
+              </div>
+              <button class="switch" aria-label="启用 工作日免打扰"></button>
+              <button class="icon-btn" title="编辑" data-modal="rule"><svg class="i"><use href="#i-edit"/></svg></button>
+              <button class="icon-btn danger" title="删除" data-modal="confirm"><svg class="i"><use href="#i-trash"/></svg></button>
+            </div>
+            <div class="rule-row">
+              <div class="rule-main">
+                <div class="rule-name">录制完成自动归档</div>
+                <div class="rule-meta"><span class="tag outline">归档策略</span><span>全部主播</span><span>全天</span><span>优先级 1</span></div>
+              </div>
+              <button class="switch on" aria-label="启用 录制完成自动归档"></button>
+              <button class="icon-btn" title="编辑" data-modal="rule"><svg class="i"><use href="#i-edit"/></svg></button>
+              <button class="icon-btn danger" title="删除" data-modal="confirm"><svg class="i"><use href="#i-trash"/></svg></button>
+            </div>
+          </div>
+
+          <div class="section-head"><div><span class="section-title">最近执行</span><span class="section-sub">最近 300 条规则执行结果</span></div></div>
+          <div class="table-wrap">
+            <table class="table">
+              <thead><tr><th>时间</th><th>规则</th><th>动作</th><th>结果</th></tr></thead>
+              <tbody>
+                <tr><td class="mono muted">21:35:06</td><td>夜间自动监控</td><td class="muted">开始监控 · 晚风电台</td><td><span class="tag ok"><i class="dot"></i>成功</span></td></tr>
+                <tr><td class="mono muted">20:58:12</td><td>周末自动录制</td><td class="muted">开始录制 · 小屿同学</td><td><span class="tag ok"><i class="dot"></i>成功</span></td></tr>
+                <tr><td class="mono muted">19:00:00</td><td>工作日免打扰</td><td class="muted">跳过（规则未启用）</td><td><span class="tag neutral">跳过</span></td></tr>
+                <tr><td class="mono muted">18:40:02</td><td>录制完成自动归档</td><td class="muted">录制完成 · 木子李</td><td><span class="tag ok"><i class="dot"></i>已排队</span></td></tr>
+              </tbody>
+            </table>
+          </div>
+        </section>
+<!-- ================= 统计 ================= -->
+        <section class="view" id="view-stats" data-view="stats">
+          <div class="page-head">
+            <div>
+              <h1>统计</h1>
+              <div class="page-desc">按本地录制记录统计，仅展示有实际数据来源的指标</div>
+            </div>
+            <div class="page-actions">
+              <div class="segmented" data-filter="stats">
+                <button class="seg-btn" data-value="today">今日</button>
+                <button class="seg-btn active" data-value="7d">近 7 天</button>
+                <button class="seg-btn" data-value="30d">近 30 天</button>
+              </div>
+              <button class="btn btn-secondary btn-sm"><svg class="i"><use href="#i-refresh"/></svg>刷新</button>
+            </div>
+          </div>
+          <div class="stat-strip">
+            <div class="stat-item"><div class="stat-label">录像场次</div><div class="stat-num">23 <small>场</small></div></div>
+            <div class="stat-item"><div class="stat-label">录制总时长</div><div class="stat-num">28.4 <small>小时</small></div></div>
+            <div class="stat-item"><div class="stat-label">文件总大小</div><div class="stat-num">31.2 <small>GB</small></div></div>
+            <div class="stat-item"><div class="stat-label">封装成功率</div><div class="stat-num ok">91% <small>21 / 23</small></div></div>
+          </div>
+          <div class="spec-grid">
+            <div class="panel">
+              <div class="panel-head"><div><span class="panel-title">每日录制场次</span><span class="panel-sub">近 7 天</span></div></div>
+              <div class="panel-pad" style="padding-top:0">
+                <div class="chart">
+                  <div class="bar-col"><span class="bar-val">2</span><div class="bar" style="height:38%"></div><span class="bar-label mono">12-21</span></div>
+                  <div class="bar-col"><span class="bar-val">4</span><div class="bar" style="height:66%"></div><span class="bar-label mono">12-22</span></div>
+                  <div class="bar-col"><span class="bar-val">3</span><div class="bar" style="height:50%"></div><span class="bar-label mono">12-23</span></div>
+                  <div class="bar-col"><span class="bar-val">5</span><div class="bar" style="height:82%"></div><span class="bar-label mono">12-24</span></div>
+                  <div class="bar-col"><span class="bar-val">2</span><div class="bar" style="height:38%"></div><span class="bar-label mono">12-25</span></div>
+                  <div class="bar-col"><span class="bar-val">4</span><div class="bar" style="height:66%"></div><span class="bar-label mono">12-26</span></div>
+                  <div class="bar-col"><span class="bar-val">3</span><div class="bar today" style="height:50%"></div><span class="bar-label mono">12-27</span></div>
+                </div>
+              </div>
+            </div>
+            <div class="panel">
+              <div class="panel-head"><div><span class="panel-title">主播录制排行</span><span class="panel-sub">按场次</span></div></div>
+              <div class="panel-pad" style="padding-top:2px">
+                <div class="rank-row"><span class="avatar s24 av-indigo">夜</span><span style="width:68px;font-size:12.5px">夜航星</span><div class="rank-bar"><i style="width:100%"></i></div><span class="mono small muted" style="width:70px;text-align:right">6 场 · 8.2h</span></div>
+                <div class="rank-row"><span class="avatar s24 av-blue">屿</span><span style="width:68px;font-size:12.5px">小屿同学</span><div class="rank-bar"><i style="width:82%"></i></div><span class="mono small muted" style="width:70px;text-align:right">5 场 · 6.5h</span></div>
+                <div class="rank-row"><span class="avatar s24 av-orange">山</span><span style="width:68px;font-size:12.5px">山茶小馆</span><div class="rank-bar"><i style="width:64%"></i></div><span class="mono small muted" style="width:70px;text-align:right">4 场 · 4.1h</span></div>
+                <div class="rank-row"><span class="avatar s24 av-green">木</span><span style="width:68px;font-size:12.5px">木子李</span><div class="rank-bar"><i style="width:48%"></i></div><span class="mono small muted" style="width:70px;text-align:right">3 场 · 3.0h</span></div>
+                <div class="rank-row"><span class="avatar s24 av-violet">北</span><span style="width:68px;font-size:12.5px">北岛</span><div class="rank-bar"><i style="width:32%"></i></div><span class="mono small muted" style="width:70px;text-align:right">2 场 · 2.4h</span></div>
+              </div>
+            </div>
+          </div>
+        </section>
+
+        <!-- ================= 运行日志 ================= -->
+        <section class="view" id="view-logs" data-view="logs">
+          <div class="page-head">
+            <div>
+              <h1>运行日志</h1>
+              <div class="page-desc">查看监控、录制、封装与封面缓存的运行记录</div>
+            </div>
+            <div class="page-actions">
+              <button class="btn btn-secondary btn-sm"><svg class="i"><use href="#i-folder"/></svg>打开日志目录</button>
+            </div>
+          </div>
+          <div class="panel">
+            <div class="log-toolbar">
+              <div class="search" style="width:240px"><svg class="i"><use href="#i-search"/></svg><input class="input" placeholder="搜索日志关键词"></div>
+              <select class="select" style="width:108px" aria-label="日志级别"><option>全部级别</option><option>信息</option><option>警告</option><option>错误</option></select>
+              <span class="switch-wrap"><span>自动滚动</span><button class="switch on" aria-label="自动滚动"></button></span>
+              <span style="flex:1"></span>
+              <button class="btn btn-ghost btn-sm">清空显示</button>
+            </div>
+            <div id="logList">
+              <div class="log-row"><span class="log-time mono">21:40:18</span><span class="lv info">信息</span><span class="log-src">监控</span><span class="log-msg">监控周期完成：8 位主播，4 位直播，2 路录制中</span></div>
+              <div class="log-row"><span class="log-time mono">21:40:12</span><span class="lv info">信息</span><span class="log-src">封面</span><span class="log-msg">封面缓存命中：夜航星（live/80001234/8f3a….jpg）</span></div>
+              <div class="log-row"><span class="log-time mono">21:40:11</span><span class="lv info">信息</span><span class="log-src">封面</span><span class="log-msg">封面已更新：晚风电台（新地址哈希 d41c…）</span></div>
+              <div class="log-row"><span class="log-time mono">21:40:02</span><span class="lv info">信息</span><span class="log-src">监控</span><span class="log-msg">检查完成：晚风电台 → 直播中</span></div>
+              <div class="log-row"><span class="log-time mono">21:39:58</span><span class="lv info">信息</span><span class="log-src">录制</span><span class="log-msg">写入正常：小屿同学 612 MB · 1.2 MB/s</span></div>
+              <div class="log-row"><span class="log-time mono">21:39:50</span><span class="lv info">信息</span><span class="log-src">封装</span><span class="log-msg">自动封装 64%：20261227_1840_木子李.mp4</span></div>
+              <div class="log-row warn"><span class="log-time mono">21:39:02</span><span class="lv warn">警告</span><span class="log-src">封面</span><span class="log-msg">封面下载超时，保留上一次缓存：山茶小馆（8 秒）</span></div>
+              <div class="log-row"><span class="log-time mono">21:38:46</span><span class="lv info">信息</span><span class="log-src">封面</span><span class="log-msg">头像缓存命中：阿澈（avatar/80006123/…）</span></div>
+              <div class="log-row"><span class="log-time mono">21:35:12</span><span class="lv info">信息</span><span class="log-src">监控</span><span class="log-msg">状态变化：晚风电台 未开播 → 直播中</span></div>
+              <div class="log-row"><span class="log-time mono">21:35:06</span><span class="lv info">信息</span><span class="log-src">规则</span><span class="log-msg">规则“夜间自动监控”执行：开始监控 · 晚风电台</span></div>
+              <div class="log-row"><span class="log-time mono">21:30:00</span><span class="lv info">信息</span><span class="log-src">应用</span><span class="log-msg">一致性检查完成：156 个文件 · 0 个缺失</span></div>
+              <div class="log-row error"><span class="log-time mono">21:20:41</span><span class="lv error">错误</span><span class="log-src">封装</span><span class="log-msg">封装失败：20261227_1115_柒月.mp4（退出码 1，输出目录不可写）</span></div>
+              <div class="log-row warn"><span class="log-time mono">21:20:40</span><span class="lv warn">警告</span><span class="log-src">封装</span><span class="log-msg">正在重试第 1/3 次：20261227_1115_柒月.mp4</span></div>
+              <div class="log-row"><span class="log-time mono">21:15:22</span><span class="lv info">信息</span><span class="log-src">录制</span><span class="log-msg">开始录制：小屿同学（FFmpeg 已启动）</span></div>
+              <div class="log-row"><span class="log-time mono">20:58:12</span><span class="lv info">信息</span><span class="log-src">规则</span><span class="log-msg">规则“周末自动录制”执行：开始录制 · 小屿同学</span></div>
+              <div class="log-row"><span class="log-time mono">20:15:36</span><span class="lv info">信息</span><span class="log-src">录制</span><span class="log-msg">开始录制：夜航星（FFmpeg 已启动）</span></div>
+            </div>
+          </div>
+        </section>
+
+        <!-- ================= 设置 ================= -->
+        <section class="view" id="view-settings" data-view="settings">
+          <div class="page-head">
+            <div>
+              <h1>设置</h1>
+              <div class="page-desc">修改后保存到本地数据库；部分设置对之后启动的任务生效</div>
+            </div>
+            <div class="page-actions">
+              <button class="btn btn-primary" data-toast="设置已保存（原型演示，不会写入真实配置）"><svg class="i"><use href="#i-check"/></svg>保存设置</button>
+            </div>
+          </div>
+          <div class="settings-wrap">
+            <nav class="set-nav" aria-label="设置分区">
+              <button class="set-nav-item" data-set="appearance">外观</button>
+              <button class="set-nav-item active" data-set="recording">录制与监控</button>
+              <button class="set-nav-item" data-set="storage">存储与归档</button>
+              <button class="set-nav-item" data-set="account">账户与 Cookie</button>
+              <button class="set-nav-item" data-set="runtime">运行环境与版本</button>
+              <button class="set-nav-item" data-set="diagnostics">诊断与数据安全</button>
+            </nav>
+            <div class="set-body">
+
+              <div class="set-pane" data-pane="appearance">
+                <p class="form-note">主题立即生效并记住选择；切换主题只影响界面外观，不会中断后台监控、录制与封装任务。</p>
+                <div class="form-card">
+                  <div class="field top">
+                    <div><div class="field-label">外观主题</div><div class="field-help">首次启动默认使用深色主题。</div></div>
+                    <div class="field-control">
+                      <div class="theme-cards">
+                        <button class="theme-card" data-theme-mode="system">
+                          <div class="tc-prev"><i style="inset:0;background:linear-gradient(90deg,#2b2f37 38%,#f1f2f5 38%)"></i></div>
+                          <div class="tc-name">跟随系统</div><div class="tc-desc">随 Windows 浅色 / 深色自动切换</div>
+                        </button>
+                        <button class="theme-card" data-theme-mode="light">
+                          <div class="tc-prev" style="background:#f4f5f7"><i style="left:0;top:0;bottom:0;width:30%;background:#e7e9ee"></i><i style="left:38%;top:12px;right:8px;height:8px;border-radius:2px;background:#cfd4dd"></i><i style="left:38%;top:28px;right:20px;height:22px;border-radius:4px;background:#fff;border:1px solid #dfe3ea"></i></div>
+                          <div class="tc-name">浅色</div><div class="tc-desc">明亮底色，适合白天使用</div>
+                        </button>
+                        <button class="theme-card active" data-theme-mode="dark">
+                          <div class="tc-prev" style="background:#101216"><i style="left:0;top:0;bottom:0;width:30%;background:#15181d"></i><i style="left:38%;top:12px;right:8px;height:8px;border-radius:2px;background:#353b45"></i><i style="left:38%;top:28px;right:20px;height:22px;border-radius:4px;background:#1a1e25;border:1px solid #2c323c"></i></div>
+                          <div class="tc-name">深色</div><div class="tc-desc">深色底色，适合夜间使用</div>
+                        </button>
+                      </div>
+                    </div>
+                  </div>
+                  <div class="field">
+                    <div><div class="field-label">主题行为</div><div class="field-help">手动选择浅色或深色后，Windows 主题变化不会覆盖你的选择；选择“跟随系统”后才会随系统切换。</div></div>
+                    <div class="field-control"><span class="inline-note" id="themeModeText">当前：深色（手动选择）</span></div>
+                  </div>
+                </div>
+              </div>
+
+              <div class="set-pane active" data-pane="recording">
+                <p class="form-note">统一管理 FFmpeg、录制质量、监控间隔与录制后处理；单个主播的策略可在主播管理中单独调整并优先生效。</p>
+                <div class="form-card">
+                  <div class="field">
+                    <div><div class="field-label">FFmpeg 可执行文件</div><div class="field-help">用于录制与自动封装。</div></div>
+                    <div class="field-control"><input class="input wide mono" value="C:\Tools\ffmpeg\bin\ffmpeg.exe"><button class="btn btn-secondary btn-sm">浏览…</button><button class="btn btn-secondary btn-sm">检测</button><span class="small muted">未检测</span></div>
+                  </div>
+                  <div class="field">
+                    <div><div class="field-label">录制清晰度</div><div class="field-help">不可用时自动降级到较低档位。</div></div>
+                    <div class="field-control"><select class="select"><option>原画（OD）</option><option selected>超清（UHD）</option><option>高清（HD）</option><option>标清（SD）</option></select></div>
+                  </div>
+                  <div class="field">
+                    <div><div class="field-label">监控间隔</div><div class="field-help">每隔多少秒检查一次全部主播的直播状态。</div></div>
+                    <div class="field-control"><input class="input" style="width:110px" value="120"><span class="small muted">秒</span></div>
+                  </div>
+                  <div class="field">
+                    <div><div class="field-label">新添加主播默认自动监控</div><div class="field-help">独立于自动录制；已添加的主播不受影响。</div></div>
+                    <div class="field-control"><button class="switch on" aria-label="新添加主播默认自动监控"></button></div>
+                  </div>
+                  <div class="field">
+                    <div><div class="field-label">自动封装</div><div class="field-help">录制完成后自动无损封装为 MP4 / MKV，保留原始文件；失败不改变录制完成状态。</div></div>
+                    <div class="field-control"><button class="switch on" aria-label="自动封装"></button></div>
+                  </div>
+                  <div class="field">
+                    <div><div class="field-label">原始文件</div><div class="field-help">原始录制文件始终保留，禁止归档或后处理自动删除。</div></div>
+                    <div class="field-control"><span class="tag neutral">始终保留</span></div>
+                  </div>
+                </div>
+              </div>
+
+              <div class="set-pane" data-pane="storage">
+                <p class="form-note">设置录制文件保存位置与磁盘保护；程序不会因磁盘空间不足而静默丢弃原始文件。</p>
+                <div class="form-card">
+                  <div class="field">
+                    <div><div class="field-label">录制目录</div><div class="field-help">录制中的文件不会被移动。</div></div>
+                    <div class="field-control"><input class="input wide mono" value="D:\DouyinLiveRecorder\data\recordings"><button class="btn btn-secondary btn-sm">浏览…</button></div>
+                  </div>
+                  <div class="field">
+                    <div><div class="field-label">磁盘最低剩余空间</div><div class="field-help">低于该值时阻止开始录制；0 表示不检查。</div></div>
+                    <div class="field-control"><input class="input" style="width:110px" value="1024"><span class="small muted">MB</span></div>
+                  </div>
+                  <div class="field">
+                    <div><div class="field-label">自动归档</div><div class="field-help">录制结束后自动整理到归档目录，校验通过才写入。</div></div>
+                    <div class="field-control"><button class="switch on" aria-label="自动归档"></button></div>
+                  </div>
+                  <div class="field">
+                    <div><div class="field-label">归档目录</div><div class="field-help">按目录模板与文件名模板整理。</div></div>
+                    <div class="field-control"><input class="input wide mono" value="E:\直播归档"><button class="btn btn-secondary btn-sm">浏览…</button></div>
+                  </div>
+                  <div class="field">
+                    <div><div class="field-label">目录模板</div><div class="field-help">可用占位符：{anchor} 主播、{web_rid} 房间号、{date} 日期、{time} 时间。</div></div>
+                    <div class="field-control"><input class="input wide mono" value="{anchor}/{date}"></div>
+                  </div>
+                  <div class="field">
+                    <div><div class="field-label">文件名模板</div><div class="field-help">可用占位符还包括 {session_id} 会话、{recording_id} 录制编号。</div></div>
+                    <div class="field-control"><input class="input wide mono" value="{anchor}_{date}_{time}"></div>
+                  </div>
+                  <div class="field">
+                    <div><div class="field-label">校验通过后删除源文件</div><div class="field-help">不可恢复，默认关闭；开启前请确认归档目录可靠。</div></div>
+                    <div class="field-control"><button class="switch" aria-label="校验通过后删除源文件"></button></div>
+                  </div>
+                </div>
+              </div>
+
+              <div class="set-pane" data-pane="account">
+                <p class="form-note">Cookie 使用 Windows DPAPI 加密保存，仅本机当前用户可解密；不会写入数据库、日志或发布包。</p>
+                <div class="form-card">
+                  <div class="field top">
+                    <div><div class="field-label">抖音 Cookie</div><div class="field-help">留空表示不修改；已保存的 Cookie 不会回显。</div></div>
+                    <div class="field-control" style="width:100%">
+                      <input class="input wide" type="password" placeholder="留空表示不修改；已保存的 Cookie 不会回显" style="width:100%;max-width:420px">
+                      <button class="btn btn-secondary btn-sm">导入文件…</button><button class="btn btn-ghost btn-sm">显示</button><button class="btn btn-ghost btn-sm">清除</button>
+                    </div>
+                  </div>
+                  <div class="field">
+                    <div><div class="field-label">当前状态</div><div class="field-help">未配置时按匿名访问；Cookie 损坏时会明确提示，不会静默按匿名继续。</div></div>
+                    <div class="field-control"><span class="status-pill"><i></i>已配置（已加密保存）</span></div>
+                  </div>
+                </div>
+              </div>
+
+              <div class="set-pane" data-pane="runtime">
+                <p class="form-note">本机运行环境与数据位置；更完整的版本与许可信息见「关于」。</p>
+                <div class="form-card">
+                  <div class="field"><div class="field-label">版本</div><div class="field-control">v1.1.1-rc.2 · Windows 桌面</div></div>
+                  <div class="field"><div class="field-label">FFmpeg</div><div class="field-control mono small muted">C:\Tools\ffmpeg\bin\ffmpeg.exe</div></div>
+                  <div class="field"><div class="field-label">数据目录</div><div class="field-control mono small muted">D:\DouyinLiveRecorder\data</div></div>
+                  <div class="field"><div class="field-label">录制目录</div><div class="field-control mono small muted">D:\DouyinLiveRecorder\data\recordings</div></div>
+                  <div class="field"><div class="field-label">数据库架构</div><div class="field-control">v5</div></div>
+                  <div class="field"><div class="field-label">运行环境</div><div class="field-control">Python 3.12 · PySide6 6.12 · Windows 11</div></div>
+                  <div class="field"><div class="field-label">关于与版本</div><div class="field-control"><button class="btn btn-secondary btn-sm" data-view="about">前往「关于」</button></div></div>
+                </div>
+              </div>
+
+              <div class="set-pane" data-pane="diagnostics">
+                <p class="form-note">备份数据库；恢复会在下次启动时生效，录制文件不会被删除。诊断报告仅在您主动导出时生成，只保存在本机。</p>
+                <div class="form-card">
+                  <div class="field">
+                    <div><div class="field-label">数据备份</div><div class="field-help">备份当前数据库；历史录制文件不包含在数据库备份中。</div></div>
+                    <div class="field-control"><button class="btn btn-secondary btn-sm">备份数据</button><button class="btn btn-secondary btn-sm">恢复备份</button></div>
+                  </div>
+                  <div class="field">
+                    <div><div class="field-label">诊断报告</div><div class="field-help">只包含运行环境与错误摘要，不含 Cookie；不会自动上传。</div></div>
+                    <div class="field-control"><button class="btn btn-secondary btn-sm">导出诊断报告…</button></div>
+                  </div>
+                  <div class="field">
+                    <div><div class="field-label">异常排查</div><div class="field-help">先查看运行日志中的警告与错误记录。</div></div>
+                    <div class="field-control"><button class="btn btn-secondary btn-sm" data-view="logs">查看运行日志</button></div>
+                  </div>
+                </div>
+              </div>
+
+            </div>
+          </div>
+        </section>
+
+        <!-- ================= 关于 ================= -->
+        <section class="view" id="view-about" data-view="about">
+          <div class="page-head">
+            <div><h1>关于</h1><div class="page-desc">版本、运行环境、许可信息与数据位置</div></div>
+          </div>
+          <div class="panel about">
+            <div class="about-hero">
+              <div class="about-logo"><svg viewBox="0 0 24 24"><path d="M8 5.5v13l10-6.5z"/></svg></div>
+              <div>
+                <h2>抖音直播录制</h2>
+                <div class="ver">DouyinLiveRecorder Desktop · v1.1.1-rc.2（候选版本）</div>
+              </div>
+            </div>
+            <p class="desc">本地优先的抖音直播监控与录制工具：定时检查主播是否开播，自动录制直播流，并在录制完成后无损封装为常用视频格式。所有配置与录制数据只保存在本机。</p>
+            <div style="padding:0 22px 4px">
+              <div class="kv" style="grid-template-columns:110px 1fr;font-size:12.5px;margin-top:0">
+                <span class="k">版本</span><span class="v">v1.1.1-rc.2（候选版本）· UI 2.0 设计原型</span>
+                <span class="k">构建提交</span><span class="v mono">69dd46b</span>
+                <span class="k">数据架构</span><span class="v">v5</span>
+                <span class="k">运行环境</span><span class="v">Python 3.12 · PySide6 6.12 · Windows 11</span>
+                <span class="k">FFmpeg</span><span class="v mono small">C:\Tools\ffmpeg\bin\ffmpeg.exe</span>
+                <span class="k">数据目录</span><span class="v mono small">D:\DouyinLiveRecorder\data</span>
+              </div>
+            </div>
+            <div style="padding:12px 22px 0;border-top:1px solid var(--border);margin-top:14px">
+              <div class="small muted" style="line-height:1.75">开源许可：本项目使用 FFmpeg（按其构建遵循 LGPL / GPL）、PySide6（LGPL v3）、Python（PSF）等开源组件，完整许可见程序目录 <span class="mono">LICENSES</span>。抖音直播录制为独立工具，与抖音官方无关。</div>
+            </div>
+            <div class="actions" style="padding-top:16px">
+              <button class="btn btn-secondary btn-sm"><svg class="i"><use href="#i-refresh"/></svg>检查更新</button>
+              <button class="btn btn-secondary btn-sm"><svg class="i"><use href="#i-log"/></svg>查看开源许可</button>
+              <button class="btn btn-secondary btn-sm"><svg class="i"><use href="#i-folder"/></svg>打开数据目录</button>
+            </div>
+          </div>
+          <div class="inline-note" style="text-align:center;margin-top:10px">关于页信息沿用现有“运行环境与版本”分区提供的内容，不新增装饰性模块。</div>
+        </section>
+
+        <!-- ================= 设计规范（原型） ================= -->
+        <section class="view" id="view-system" data-view="system">
+          <div class="page-head">
+            <div>
+              <h1>设计规范（原型）</h1>
+              <div class="page-desc">仅用于设计评审，不属于软件业务导航；本页展示组件、主题与图片状态</div>
+            </div>
+            <div class="page-actions"><span class="tag outline">原型数据均为模拟</span></div>
+          </div>
+          <div class="panel" style="margin-bottom:14px">
+            <div class="demo-block">
+              <div class="demo-title">语义色（随当前主题变化）</div>
+              <div class="swatches">
+                <div class="sw"><i style="background:var(--bg)"></i><span>bg 背景</span></div>
+                <div class="sw"><i style="background:var(--surface)"></i><span>surface 表面</span></div>
+                <div class="sw"><i style="background:var(--border)"></i><span>border 边线</span></div>
+                <div class="sw"><i style="background:var(--accent)"></i><span>accent 主色</span></div>
+                <div class="sw"><i style="background:var(--live-soft);border-color:var(--live)"></i><span>live 直播</span></div>
+                <div class="sw"><i style="background:var(--ok-soft);border-color:var(--ok)"></i><span>ok 成功</span></div>
+                <div class="sw"><i style="background:var(--warn-soft);border-color:var(--warn)"></i><span>warn 提醒</span></div>
+                <div class="sw"><i style="background:var(--danger-soft);border-color:var(--danger)"></i><span>danger 错误</span></div>
+              </div>
+            </div>
+            <div class="demo-block">
+              <div class="demo-title">字阶与文本层级</div>
+              <div style="font-size:20px;font-weight:600;line-height:28px">页面标题 20 / 600</div>
+              <div style="font-size:14px;font-weight:600;margin-top:4px">区块标题 14 / 600</div>
+              <div style="font-size:13px;margin-top:4px">正文与控件 13 / 400</div>
+              <div class="small muted" style="margin-top:4px">说明与元信息 11.5–12 / 400–500</div>
+            </div>
+            <div class="demo-block">
+              <div class="demo-title">按钮、输入与标签</div>
+              <div class="demo-row">
+                <button class="btn btn-primary">主要操作</button>
+                <button class="btn btn-secondary">次要操作</button>
+                <button class="btn btn-ghost">轻量操作</button>
+                <button class="btn btn-danger">危险确认</button>
+                <button class="icon-btn"><svg class="i"><use href="#i-more"/></svg></button>
+              </div>
+              <div class="demo-row">
+                <input class="input" style="width:190px" placeholder="输入框占位文字">
+                <select class="select" style="width:140px"><option>下拉选择</option></select>
+                <button class="switch on" aria-label="示例开关"></button><button class="switch" aria-label="示例开关"></button>
+                <div class="segmented"><button class="seg-btn active">全部</button><button class="seg-btn">直播中</button></div>
+              </div>
+              <div class="demo-row" style="margin-bottom:0">
+                <span class="tag live"><i class="dot"></i>直播中</span><span class="tag ok"><i class="dot"></i>已完成</span><span class="tag accent">封装中 64%</span><span class="tag warn">等待重试</span><span class="tag danger"><i class="dot"></i>封装失败</span><span class="tag neutral">未开播</span><span class="tag outline">已归档</span>
+              </div>
+            </div>
+            <div class="demo-block">
+              <div class="demo-title">图片组件：直播封面 / 录制封面快照 / 主播头像 / 占位与加载态</div>
+              <div style="display:flex;gap:14px;flex-wrap:wrap;align-items:flex-start">
+                <div style="width:168px"><div class="cover"><img alt="直播封面示例" src="https://media.doubao.com/space/api/box/stream/download/all_by_mount_point/ATOJbKEdLov9k2xgSVCch1PrnsX"><span class="ov tag-glass"><i class="dot"></i>直播中</span></div><div class="small muted" style="margin-top:5px">16:9 直播封面（已加载）</div></div>
+                <div style="width:168px"><div class="cover skeleton"></div><div class="small muted" style="margin-top:5px">封面加载中（骨架）</div></div>
+                <div style="width:168px"><div class="cover-placeholder"><svg class="i"><use href="#i-image"/></svg><span>封面暂不可用</span></div><div class="small muted" style="margin-top:5px">加载失败统一占位图</div></div>
+                <div style="width:168px"><div style="display:flex;align-items:center;gap:8px;margin-top:6px"><span class="avatar s40 av-indigo">夜</span><span class="avatar s32 av-blue">屿</span><span class="avatar s24 av-orange">山</span><span class="avatar s20 av-teal">晚</span></div><div class="small muted" style="margin-top:10px">主播头像（圆形，独立于封面）</div><div style="display:flex;align-items:center;gap:8px;margin-top:10px"><div class="cover-mini"><img alt="封面缩略图" src="https://media.doubao.com/space/api/box/stream/download/all_by_mount_point/QqzvbdJWKo2lgwxVDhcc7jwFnBd"></div><div class="cover-mini ph"><svg class="i" style="width:14px;height:14px"><use href="#i-image"/></svg></div></div><div class="small muted" style="margin-top:5px">列表缩略图 / 历史无封面占位</div></div>
+              </div>
+            </div>
+            <div class="demo-block">
+              <div class="demo-title">状态、弹窗入口与主题行为</div>
+              <div class="demo-row">
+                <button class="btn btn-secondary btn-sm" data-modal="add">添加主播弹窗</button>
+                <button class="btn btn-secondary btn-sm" data-modal="resolve">解析结果弹窗</button>
+                <button class="btn btn-secondary btn-sm" data-modal="post">封装详情弹窗</button>
+                <button class="btn btn-secondary btn-sm" data-modal="rule">编辑规则弹窗</button>
+                <button class="btn btn-secondary btn-sm" data-modal="confirm">移除确认弹窗</button>
+                <button class="btn btn-ghost btn-sm" data-toast="这是一条轻提示（原型演示）">轻提示</button>
+              </div>
+              <ul class="note-list">
+                <li>首次启动默认深色；手动选择浅色 / 深色后写入本地偏好，Windows 主题变化不会覆盖该选择。</li>
+                <li>选择“跟随系统”后监听系统配色变化；切换只作用于界面层，不影响后台监控、录制与封装。</li>
+                <li>原型左下角的三段切换与“设置 → 外观”联动；本页可通过左下角切换查看两种主题下的组件表现。</li>
+                <li>所有主播、封面、录制与日志均为模拟数据，不代表真实运行状态。</li>
+              </ul>
+            </div>
+          </div>
+          <div class="panel panel-pad">
+            <div class="demo-title" style="margin-bottom:8px">空状态 / 加载 / 错误状态示例</div>
+            <div style="display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:12px">
+              <div class="empty" style="border:1px dashed var(--border-strong);border-radius:10px"><svg class="i"><use href="#i-users"/></svg><strong>还没有添加主播</strong><span class="small">粘贴直播间链接即可开始监控</span><button class="btn btn-primary btn-sm" data-modal="add">添加主播</button></div>
+              <div style="border:1px dashed var(--border-strong);border-radius:10px;padding:14px"><div class="cover skeleton" style="margin-bottom:8px"></div><div class="cover skeleton" style="height:10px;aspect-ratio:auto;border-radius:4px;width:70%;margin-bottom:6px"></div><div class="cover skeleton" style="height:10px;aspect-ratio:auto;border-radius:4px;width:45%"></div></div>
+              <div style="border:1px solid var(--danger);border-radius:10px;padding:14px;background:var(--danger-soft);color:var(--danger-text);font-size:12.5px;line-height:1.6"><strong>录制目录不可用</strong><br>请检查磁盘或目录权限后重试；已完成的录制不会受影响。</div>
+            </div>
+          </div>
+        </section>
+</div>
+    </main>
+  </div>
+</div>
+
+<!-- ================= 弹窗 ================= -->
+<div class="modal-layer" id="modal-add" role="dialog" aria-modal="true" aria-labelledby="addTitle">
+  <div class="modal">
+    <div class="modal-head">
+      <div><h3 id="addTitle">添加主播</h3><div class="modal-sub">粘贴直播间链接、分享口令或抖音号</div></div>
+      <button class="icon-btn" data-close-modal aria-label="关闭"><svg class="i"><use href="#i-x"/></svg></button>
+    </div>
+    <div class="modal-body">
+      <div class="mfield">
+        <label class="mlabel" for="addInput">直播间链接或分享内容</label>
+        <input class="input" id="addInput" value="https://live.douyin.com/80007890" placeholder="例如 https://live.douyin.com/123456789">
+        <div class="mhelp">支持直播链接、分享口令与抖音号；只读取公开直播页信息，不会修改已有主播。</div>
+      </div>
+      <div class="mfield">
+        <label class="mlabel">添加后默认策略</label>
+        <div style="display:flex;gap:18px;flex-wrap:wrap"><span class="switch-wrap"><button class="switch on" aria-label="自动监控"></button>自动监控</span><span class="switch-wrap"><button class="switch on" aria-label="自动录制"></button>自动录制</span></div>
+      </div>
+    </div>
+    <div class="modal-foot"><span class="left">原型演示 · 不访问真实接口</span><button class="btn btn-ghost" data-close-modal>取消</button><button class="btn btn-primary" data-modal-goto="resolve">解析链接</button></div>
+  </div>
+</div>
+
+<div class="modal-layer" id="modal-resolve" role="dialog" aria-modal="true" aria-labelledby="resolveTitle">
+  <div class="modal w520">
+    <div class="modal-head">
+      <div><h3 id="resolveTitle">确认添加主播</h3><div class="modal-sub">解析成功（原型模拟结果）</div></div>
+      <button class="icon-btn" data-close-modal aria-label="关闭"><svg class="i"><use href="#i-x"/></svg></button>
+    </div>
+    <div class="modal-body">
+      <div class="result-card">
+        <span class="avatar s40 av-orange">山</span>
+        <div style="min-width:0;flex:1"><div style="font-weight:600;font-size:13.5px">山茶小馆</div><div class="small muted">抖音号 80007890 · 当前未开播，不影响添加</div></div>
+        <span class="tag neutral">未开播</span>
+      </div>
+      <div class="kv-inline">
+        <span class="k">直播间地址</span><span class="v mono small">https://live.douyin.com/80007890</span>
+        <span class="k">解析到的主播</span><span class="v">山茶小馆</span>
+        <span class="k">默认自动监控</span><span class="v">开启</span>
+        <span class="k">默认自动录制</span><span class="v">开启</span>
+      </div>
+      <div class="mhelp">添加后会在下一个监控周期检查直播状态；主播开播后自动读取直播间封面，不需要手动刷新。</div>
+    </div>
+    <div class="modal-foot"><span class="left">可稍后在主播管理中修改显示名称与策略</span><button class="btn btn-ghost" data-modal-goto="add">返回修改</button><button class="btn btn-primary" data-toast="已添加主播：山茶小馆（原型演示）" data-close-modal>确认添加</button></div>
+  </div>
+</div>
+
+<div class="modal-layer" id="modal-post" role="dialog" aria-modal="true" aria-labelledby="postTitle">
+  <div class="modal w560">
+    <div class="modal-head">
+      <div><h3 id="postTitle">封装详情</h3><div class="modal-sub">20261227_1115_柒月.mp4 · 最近一次尝试</div></div>
+      <button class="icon-btn" data-close-modal aria-label="关闭"><svg class="i"><use href="#i-x"/></svg></button>
+    </div>
+    <div class="modal-body">
+      <div class="kv-inline" style="margin-bottom:12px">
+        <span class="k">录制记录</span><span class="v">柒月 · 12-27 11:15 · 1:05:00 · 950 MB</span>
+        <span class="k">封装状态</span><span class="v"><span class="tag danger"><i class="dot"></i>封装失败</span></span>
+        <span class="k">触发方式</span><span class="v">自动（录制完成后）</span>
+        <span class="k">尝试次数</span><span class="v">第 3 次（共 3 次）</span>
+        <span class="k">退出码</span><span class="v mono">1</span>
+      </div>
+      <div class="mlabel">命令与错误输出</div>
+      <div class="code-box">ffmpeg -hide_banner -loglevel warning -i "D:\...\20261227_1115_柒月.mp4" -c copy -movflags +faststart "E:\直播归档\柒月\2026-12-27\20261227_1115_柒月.mp4"
+[Error] 输出目录不可写：E:\直播归档\柒月\2026-12-27
+退出码：1</div>
+      <div class="mhelp">封装失败不会改变录制完成状态，也不会影响原始录制文件。修复输出目录后可直接重试；成功前原始文件始终保持可播放。</div>
+    </div>
+    <div class="modal-foot"><span class="left">原始文件：D:\...\20261227_1115_柒月.mp4</span><button class="btn btn-ghost" data-close-modal>关闭</button><button class="btn btn-primary" data-toast="已重新加入封装队列（原型演示）" data-close-modal>重新封装</button></div>
+  </div>
+</div>
+
+<div class="modal-layer" id="modal-rule" role="dialog" aria-modal="true" aria-labelledby="ruleTitle">
+  <div class="modal w520">
+    <div class="modal-head">
+      <div><h3 id="ruleTitle">编辑自动化规则</h3><div class="modal-sub">按设定的时间段自动执行监控、录制或归档动作</div></div>
+      <button class="icon-btn" data-close-modal aria-label="关闭"><svg class="i"><use href="#i-x"/></svg></button>
+    </div>
+    <div class="modal-body">
+      <div class="mfield"><label class="mlabel" for="ruleName">规则名称</label><input class="input" id="ruleName" value="夜间自动监控"></div>
+      <div style="display:grid;grid-template-columns:1fr 1fr;gap:12px">
+        <div class="mfield"><label class="mlabel" for="ruleType">规则类型</label><select class="select" id="ruleType"><option>监控时段</option><option>录制时段</option><option>暂停监控</option><option>归档策略</option></select></div>
+        <div class="mfield"><label class="mlabel" for="ruleScope">适用范围</label><select class="select" id="ruleScope"><option>全部主播</option><option>指定主播…</option></select></div>
+      </div>
+      <div style="display:grid;grid-template-columns:1fr 1fr;gap:12px">
+        <div class="mfield"><label class="mlabel" for="ruleStart">开始时间</label><input class="input" id="ruleStart" value="22:00"></div>
+        <div class="mfield"><label class="mlabel" for="ruleEnd">结束时间</label><input class="input" id="ruleEnd" value="02:00"></div>
+      </div>
+      <div class="mfield"><label class="mlabel" for="rulePrio">优先级</label><input class="input" id="rulePrio" value="10" style="width:120px"><div class="mhelp">数值越大越优先；多条规则冲突时按优先级与最近编辑时间决定。</div></div>
+    </div>
+    <div class="modal-foot"><button class="btn btn-ghost" data-close-modal>取消</button><button class="btn btn-primary" data-toast="规则已保存（原型演示）" data-close-modal>保存规则</button></div>
+  </div>
+</div>
+
+<div class="modal-layer" id="modal-confirm" role="dialog" aria-modal="true" aria-labelledby="confirmTitle">
+  <div class="modal w400">
+    <div class="modal-head">
+      <div><h3 id="confirmTitle">移除主播</h3><div class="modal-sub">请确认要移除「夜航星」</div></div>
+      <button class="icon-btn" data-close-modal aria-label="关闭"><svg class="i"><use href="#i-x"/></svg></button>
+    </div>
+    <div class="modal-body">
+      <div class="danger-box">
+        <span class="danger-icon"><svg class="i"><use href="#i-alert"/></svg></span>
+        <div>移除后将停止该主播的监控与自动录制。<strong style="color:var(--text)">不会删除已录制的视频文件和历史记录。</strong>之后可以重新添加该主播。</div>
+      </div>
+    </div>
+    <div class="modal-foot"><button class="btn btn-ghost" data-close-modal>取消</button><button class="btn btn-danger" data-toast="已移除主播（原型演示）" data-close-modal>移除主播</button></div>
+  </div>
+</div>
+
+<div class="toast" id="toast" role="status"><svg class="i"><use href="#i-check"/></svg><span id="toastText"></span></div>
+
+<script>
+(function(){
+  var params = new URLSearchParams(location.search);
+  var views = Array.prototype.slice.call(document.querySelectorAll('.view'));
+  var navItems = Array.prototype.slice.call(document.querySelectorAll('.nav-item'));
+  var scroll = document.getElementById('viewScroll');
+
+  function showView(name){
+    if(!views.some(function(v){return v.dataset.view === name;})) name = 'overview';
+    views.forEach(function(v){ v.classList.toggle('active', v.dataset.view === name); });
+    navItems.forEach(function(n){ n.classList.toggle('active', n.dataset.view === name); });
+    if(scroll) scroll.scrollTop = 0;
+  }
+
+  function openModal(id){
+    document.querySelectorAll('.modal-layer').forEach(function(m){ m.classList.toggle('show', m.id === 'modal-' + id); });
+  }
+  function closeModals(){
+    document.querySelectorAll('.modal-layer').forEach(function(m){ m.classList.remove('show'); });
+  }
+
+  var toastTimer = null;
+  function showToast(msg){
+    var el = document.getElementById('toast');
+    document.getElementById('toastText').textContent = msg;
+    el.classList.add('show');
+    clearTimeout(toastTimer);
+    toastTimer = setTimeout(function(){ el.classList.remove('show'); }, 2400);
+  }
+
+  /* 主题：首次默认深色；手动选择持久化；跟随系统时响应系统变化 */
+  var mq = window.matchMedia('(prefers-color-scheme: dark)');
+  var stored = null;
+  try { stored = localStorage.getItem('dlr.ui2.theme'); } catch(e) {}
+  var mode = stored || 'dark';
+  var forcedTheme = params.get('theme');
+  if(forcedTheme === 'light' || forcedTheme === 'dark' || forcedTheme === 'system'){ mode = forcedTheme; }
+
+  function resolveTheme(m){ return m === 'system' ? (mq.matches ? 'dark' : 'light') : m; }
+  function paintTheme(){
+    var resolved = resolveTheme(mode);
+    document.documentElement.dataset.theme = resolved;
+    document.querySelectorAll('[data-theme-mode]').forEach(function(b){ b.classList.toggle('active', b.dataset.themeMode === mode); });
+    var txt = document.getElementById('themeModeText');
+    if(txt){
+      if(mode === 'system') txt.textContent = '当前：跟随系统（' + (resolved === 'dark' ? '深色' : '浅色') + '）';
+      else txt.textContent = '当前：' + (mode === 'dark' ? '深色' : '浅色') + '（手动选择）';
+    }
+  }
+  function setThemeMode(next, persist){
+    mode = next;
+    if(persist){ try { localStorage.setItem('dlr.ui2.theme', next); } catch(e) {} }
+    paintTheme();
+  }
+  if(mq.addEventListener){ mq.addEventListener('change', function(){ if(mode === 'system') paintTheme(); }); }
+  else if(mq.addListener){ mq.addListener(function(){ if(mode === 'system') paintTheme(); }); }
+  paintTheme();
+
+  function setPane(name){
+    document.querySelectorAll('.set-nav-item').forEach(function(b){ b.classList.toggle('active', b.dataset.set === name); });
+    document.querySelectorAll('.set-pane').forEach(function(p){ p.classList.toggle('active', p.dataset.pane === name); });
+  }
+
+  document.addEventListener('click', function(e){
+    var t;
+    if((t = e.target.closest('[data-view]:not(.view)'))){ showView(t.dataset.view); return; }
+    if((t = e.target.closest('[data-theme-mode]'))){ setThemeMode(t.dataset.themeMode, true); return; }
+    if((t = e.target.closest('.switch'))){ t.classList.toggle('on'); return; }
+    if((t = e.target.closest('.set-nav-item'))){ setPane(t.dataset.set); return; }
+    if((t = e.target.closest('[data-modal]'))){ openModal(t.dataset.modal); return; }
+    if((t = e.target.closest('[data-modal-goto]'))){ openModal(t.dataset.modalGoto); return; }
+    if((t = e.target.closest('[data-proto-window]'))){ showToast('原型中“' + t.dataset.protoWindow + '”为模拟，P2 实机接入窗口控制'); return; }
+    if((t = e.target.closest('.modal-layer')) && t === e.target){ closeModals(); return; }
+    if(e.target.closest('[data-close-modal]')){
+      closeModals();
+      var toastEl = e.target.closest('[data-toast]');
+      if(toastEl) showToast(toastEl.dataset.toast);
+      return;
+    }
+    if((t = e.target.closest('[data-toast]'))){ showToast(t.dataset.toast); return; }
+  });
+
+  document.addEventListener('keydown', function(e){
+    if(e.key === 'Escape') closeModals();
+  });
+
+  /* 页面内筛选（原型交互） */
+  document.querySelectorAll('.segmented[data-filter]').forEach(function(group){
+    group.addEventListener('click', function(e){
+      var btn = e.target.closest('.seg-btn');
+      if(!btn) return;
+      group.querySelectorAll('.seg-btn').forEach(function(b){ b.classList.remove('active'); });
+      btn.classList.add('active');
+      var v = btn.dataset.value, type = group.dataset.filter;
+      if(type === 'rooms'){
+        document.querySelectorAll('#roomsList .room-row').forEach(function(row){
+          var st = row.dataset.state;
+          var show = v === 'all' || st === v || (v === 'live' && (st === 'live' || st === 'recording'));
+          row.style.display = show ? '' : 'none';
+        });
+      }
+      if(type === 'monitor'){
+        document.getElementById('monLive').style.display = (v === 'offline') ? 'none' : '';
+        document.getElementById('monOffline').style.display = (v === 'live') ? 'none' : '';
+      }
+    });
+  });
+
+  /* 初始化：页面、设置分区、弹窗（支持深链，便于截图与评审） */
+  if(params.get('view')) showView(params.get('view'));
+  if(params.get('set')) setPane(params.get('set'));
+  var m = params.get('modal');
+  if(m && ['add','resolve','post','rule','confirm'].indexOf(m) >= 0) openModal(m);
+})();
+</script>
+</body>
+</html>
