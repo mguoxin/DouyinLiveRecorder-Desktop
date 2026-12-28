@@ -26,7 +26,6 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from .. import __version__
 from ..application.settings_service import AppSettings, SettingsService
 from . import icons
 from .components import (
@@ -227,6 +226,20 @@ class Sidebar(QWidget):
 
         layout.addStretch(1)
 
+        # 全局运行状态：整合在侧栏底部，避免在原生标题栏下再占一条横幅。
+        self.global_status_pill = QFrame()
+        self.global_status_pill.setObjectName("GlobalStatusPill")
+        self.global_status_pill.setProperty("state", "idle")
+        self.global_status_pill.setToolTip("全局运行状态：监控中 / 直播中 / 录制中")
+        status_layout = QHBoxLayout(self.global_status_pill)
+        status_layout.setContentsMargins(9, 5, 9, 5)
+        status_layout.setSpacing(4)
+        self.status_label = QLabel("● 正在载入…")
+        self.status_label.setObjectName("SidebarStatusText")
+        status_layout.addWidget(self.status_label)
+        layout.addWidget(self.global_status_pill)
+        layout.addSpacing(2)
+
         self.tray_card = QFrame()
         self.tray_card.setObjectName("TrayCard")
         tray_layout = QVBoxLayout(self.tray_card)
@@ -299,12 +312,6 @@ class Sidebar(QWidget):
         self.theme_label.setAlignment(Qt.AlignmentFlag.AlignRight)
         theme_layout.addWidget(self.theme_label)
         layout.addWidget(self._theme_row)
-        self.version_label = QLabel(f"v{__version__} · Windows 桌面")
-        self.version_label.setObjectName("SidebarVersion")
-        self.version_label.setSizePolicy(
-            QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred
-        )
-        layout.addWidget(self.version_label)
 
     # ---------- 折叠 ----------
     @property
@@ -346,7 +353,7 @@ class Sidebar(QWidget):
             label.setVisible(not collapsed)
         self.tray_card.setVisible(False)
         self._theme_row.setVisible(not collapsed)
-        self.version_label.setVisible(not collapsed)
+        self.global_status_pill.setVisible(not collapsed)
         self.toggle_button.setVisible(False)
         logo_size = 22 if collapsed else 36
         self._brand_logo.setPixmap(icons.logo_pixmap(logo_size))
@@ -450,9 +457,8 @@ class RoomsPage(QWidget):
         layout.addWidget(
             PageHeader(
                 "主播管理",
-                "集中查看主播直播状态、监控与录制进度；未配置 Cookie 也可匿名监控。",
+                "管理主播、直播状态与监控/录制开关。",
                 [self.btn_open_dir, self.btn_add],
-                eyebrow="Live Monitor",
             )
         )
 
@@ -803,9 +809,8 @@ class TasksPage(QWidget):
         layout.addWidget(
             PageHeader(
                 "录制任务",
-                "实时查看正在写入的录制任务；重连与写盘异常会在此直接标记。",
+                "当前正在写入的录制任务与异常状态。",
                 [self.btn_open_dir, self.btn_refresh],
-                eyebrow="Live Tasks",
             )
         )
 
@@ -1088,9 +1093,8 @@ class HistoryPage(QWidget):
         layout.addWidget(
             PageHeader(
                 "录制历史",
-                "只读展示录制记录与后处理封装状态；不会自动删除或移动任何文件。",
+                "查看录制记录与后处理封装状态。",
                 [self.btn_open_dir, self.btn_refresh],
-                eyebrow="Recording History",
             )
         )
 
@@ -1604,9 +1608,8 @@ class LogsPage(QWidget):
         layout.addWidget(
             PageHeader(
                 "运行日志",
-                "实时查看监控与录制日志；敏感 Cookie 与令牌在写入前已脱敏。",
+                "查看运行日志与错误信息（敏感信息已脱敏）。",
                 [self.btn_open_dir, self.btn_clear],
-                eyebrow="Diagnostics",
             )
         )
 
@@ -1732,9 +1735,8 @@ class SettingsPage(QWidget):
         layout.addWidget(
             PageHeader(
                 "设置",
-                "外观、录制与监控、存储归档、账户、版本环境与诊断数据；修改后保存到本地数据库。",
+                "外观、录制、存储、账户与诊断设置。",
                 [self.btn_save],
-                eyebrow="Settings",
             )
         )
 

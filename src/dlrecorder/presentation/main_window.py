@@ -11,7 +11,7 @@ from datetime import datetime
 from pathlib import Path
 from typing import Callable, Optional
 
-from PySide6.QtCore import QEvent, QSize, QTimer, QUrl, Qt, Signal
+from PySide6.QtCore import QEvent, QTimer, QUrl, Qt, Signal
 from PySide6.QtGui import QDesktopServices
 from PySide6.QtWidgets import (
     QApplication,
@@ -95,20 +95,6 @@ PAGE_LOGS = 9
 PAGE_SETTINGS = 10
 PAGE_ABOUT = 11
 
-PAGE_TITLES = (
-    "总览",
-    "主播管理",
-    "直播监控",
-    "录制任务",
-    "录制历史",
-    "自动封装",
-    "录制库",
-    "自动化",
-    "统计",
-    "运行日志",
-    "设置",
-    "关于",
-)
 
 _HEALTH_LABELS = {
     "good": "良好",
@@ -247,60 +233,6 @@ class MainWindow(QMainWindow):
         outer.setContentsMargins(0, 0, 0, 0)
         outer.setSpacing(0)
 
-        # 44px 标题栏：左侧品牌区与 212px 侧栏同宽，右侧只有单胶囊全局运行状态。
-        # 当前采用原生标题栏回退方案（见 P4 窗口验收记录），因此这里不重复放窗口控制按钮。
-        titlebar = QFrame()
-        titlebar.setObjectName("TitleBar")
-        titlebar.setFixedHeight(LAYOUT.TOPBAR_HEIGHT)
-        title_layout = QHBoxLayout(titlebar)
-        title_layout.setContentsMargins(0, 0, 14, 0)
-        title_layout.setSpacing(8)
-        brand_box = QWidget()
-        brand_box.setFixedWidth(LAYOUT.SIDEBAR_WIDTH)
-        brand_layout = QHBoxLayout(brand_box)
-        brand_layout.setContentsMargins(16, 0, 10, 0)
-        brand_layout.setSpacing(8)
-        brand_logo = QLabel()
-        brand_logo.setPixmap(icons.logo_pixmap(24))
-        brand_logo.setFixedSize(24, 24)
-        brand_layout.addWidget(brand_logo)
-        brand_text = QLabel("抖音直播录制")
-        brand_text.setObjectName("TitleBrandText")
-        brand_layout.addWidget(brand_text)
-        brand_layout.addStretch(1)
-        title_layout.addWidget(brand_box)
-        title_layout.addSpacing(10)
-
-        status_pill = QFrame()
-        status_pill.setObjectName("GlobalStatusPill")
-        status_pill.setProperty("state", "idle")
-        status_layout = QHBoxLayout(status_pill)
-        status_layout.setContentsMargins(10, 3, 10, 3)
-        status_layout.setSpacing(6)
-        self.connection_pill = QLabel("正在载入…")
-        status_layout.addWidget(self.connection_pill)
-        title_layout.addWidget(status_pill)
-        self.global_status_pill = status_pill
-        title_layout.addStretch(1)
-
-        # 兼容既有调用点（页面刷新/主题图标/无边框测试）；v2 不在标题栏放搜索或快捷工具。
-        self.crumb_root = QLabel("工作台")
-        self.crumb_root.setObjectName("BreadcrumbRoot")
-        self.crumb_slash = QLabel("/")
-        self.crumb_slash.setObjectName("BreadcrumbSlash")
-        self.crumb_current = QLabel(PAGE_TITLES[PAGE_OVERVIEW])
-        self.crumb_current.setObjectName("BreadcrumbCurrent")
-        for hidden in (self.crumb_root, self.crumb_slash, self.crumb_current):
-            hidden.hide()
-        self.btn_top_refresh = QPushButton("刷新")
-        self.btn_top_refresh.setProperty("variant", "ghost")
-        self.btn_top_refresh.setIconSize(QSize(15, 15))
-        self.btn_top_refresh.setToolTip("刷新当前页面")
-        self.btn_top_refresh.clicked.connect(self._on_refresh_clicked)
-        self.btn_top_refresh.hide()
-        outer.addWidget(titlebar)
-        self.topbar = titlebar
-
         root = QHBoxLayout()
         root.setContentsMargins(0, 0, 0, 0)
         root.setSpacing(0)
@@ -308,6 +240,9 @@ class MainWindow(QMainWindow):
 
         self.sidebar = Sidebar()
         root.addWidget(self.sidebar)
+        # 原生标题栏已显示应用名与版本；全局运行状态整合到侧栏底部，不再保留重复的顶部横幅。
+        self.connection_pill = self.sidebar.status_label
+        self.global_status_pill = self.sidebar.global_status_pill
 
         workspace = QWidget()
         workspace.setObjectName("Workspace")
@@ -631,8 +566,6 @@ class MainWindow(QMainWindow):
             return
         self.sidebar.set_current(index)
         self.pages.setCurrentIndex(index)
-        if 0 <= index < len(PAGE_TITLES):
-            self.crumb_current.setText(PAGE_TITLES[index])
         if self.isVisible():
             fade_in(self.pages.currentWidget(), 160)
         if index == PAGE_OVERVIEW:
@@ -1740,7 +1673,7 @@ class MainWindow(QMainWindow):
         self.rooms_page.set_summary(len(rooms), monitoring, live, recording)
         self.sidebar.set_counts(monitoring, recording)
         self.connection_pill.setText(
-            f"● {monitoring} 监控中 · {live} 直播中 · {recording} 录制中"
+            f"● {monitoring} 监控 · {live} 直播 · {recording} 录制"
         )
         try:
             self.global_status_pill.setProperty(
@@ -2130,9 +2063,6 @@ class MainWindow(QMainWindow):
         if self.settings_page is not None:
             self.settings_page.set_theme_tokens(tokens)
             self.settings_page.sync_theme()
-        self.btn_top_refresh.setIcon(
-            icons.icon("refresh", tokens.text_secondary, 15)
-        )
         self._toast.set_theme_tokens(tokens)
         self.sidebar.set_theme_note(self._theme.effective_label())
         trace_window(self, "theme_applied", theme=self._theme.effective_label())

@@ -55,7 +55,8 @@ def _alpha_at(image: QImage, logical_x: float, logical_y: float) -> int:
 # ---------------------------------------------------------------------------
 def test_design_system_tokens_are_blue_fluent_scales():
     assert LAYOUT.SIDEBAR_WIDTH == 212
-    assert LAYOUT.TOPBAR_HEIGHT == 44
+    # v1.2.1 移除重复的 44px 内嵌顶部横幅，原生标题栏下不再保留顶栏占位。
+    assert not hasattr(LAYOUT, "TOPBAR_HEIGHT")
     assert LAYOUT.CONTROL_HEIGHT == 32
     assert SPACE.SM < SPACE.MD < SPACE.LG < SPACE.XL
     assert RADIUS.SM < RADIUS.MD < RADIUS.LG < RADIUS.PILL

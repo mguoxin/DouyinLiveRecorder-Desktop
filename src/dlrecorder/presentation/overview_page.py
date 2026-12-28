@@ -97,9 +97,8 @@ class OverviewPage(QWidget):
         layout.addWidget(
             PageHeader(
                 "总览",
-                "快速掌握当前监控状态、正在录制的任务与最近录制结果。",
+                "监控状态、录制任务与最近结果。",
                 [self.btn_open_dir, self.btn_add],
-                eyebrow="Overview",
             )
         )
 

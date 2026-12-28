@@ -33,16 +33,17 @@ try {
     if (Test-Path $licSrc) {
         Copy-Item -LiteralPath $licSrc -Destination (Join-Path $distDir "LICENSES") -Recurse -Force
     }
-    foreach ($rel in @("docs\user", "docs\screenshots\release-1.2.0")) {
+    $version = (Get-Content -LiteralPath (Join-Path $root "VERSION.txt") -Raw).Trim()
+    foreach ($rel in @("docs\user", "docs\screenshots\release-$version")) {
         $src = Join-Path $root $rel
         if (-not (Test-Path $src)) { continue }
         $dst = Join-Path $distDir $rel
         New-Item -ItemType Directory -Force -Path (Split-Path -Parent $dst) | Out-Null
         Copy-Item -LiteralPath $src -Destination $dst -Recurse -Force
     }
-    $knownIssues = Join-Path $root "docs\releases\v1.2.0\KNOWN-ISSUES.md"
+    $knownIssues = Join-Path $root "docs\releases\v$version\KNOWN-ISSUES.md"
     if (Test-Path $knownIssues) {
-        $kiDst = Join-Path $distDir "docs\releases\v1.2.0"
+        $kiDst = Join-Path $distDir "docs\releases\v$version"
         New-Item -ItemType Directory -Force -Path $kiDst | Out-Null
         Copy-Item -LiteralPath $knownIssues -Destination $kiDst -Force
     }

@@ -106,11 +106,10 @@ SHADOW = Shadow()
 
 @dataclass(frozen=True)
 class Layout:
-    """布局常量：侧边栏、顶栏、页面边距与常用尺寸。"""
+    """布局常量：侧边栏、页面边距与常用尺寸。"""
 
     SIDEBAR_WIDTH: int = 212
     SIDEBAR_COLLAPSED_WIDTH: int = 64
-    TOPBAR_HEIGHT: int = 44
     STATUS_HEIGHT: int = 28
     PAGE_MARGIN_X: int = 26
     PAGE_MARGIN_COMPACT_X: int = 16
@@ -426,10 +425,6 @@ QPushButton[theme="true"]:checked {
     background: $surface;
     border: 1px solid $border_strong;
 }
-QLabel#SidebarVersion {
-    font-size: 10px;
-    color: $text_muted;
-}
 QLabel#SidebarUser {
     font-size: 11px;
     color: $text_secondary;
@@ -474,12 +469,6 @@ QFrame#StatusPill QLabel {
 }
 QFrame#PageHeader {
     background: transparent;
-}
-QLabel#PageEyebrow {
-    font-size: 10px;
-    font-weight: 700;
-    letter-spacing: 1.4px;
-    color: $accent_fg;
 }
 QLabel#PageTitle {
     font-size: 22px;
@@ -1268,7 +1257,6 @@ QFrame#Topbar {
     border: none;
     border-bottom: 1px solid $border;
 }
-QLabel#PageEyebrow { max-height: 0px; font-size: 0px; color: transparent; }
 QLabel#PageTitle { font-size: 20px; font-weight: 600; color: $text; }
 QLabel#PageSubtitle { font-size: 12px; color: $text_secondary; }
 QFrame#Card, QFrame#ToolbarCard, QFrame#SectionCard, QFrame#MetricCard,
@@ -1279,24 +1267,11 @@ QPushButton { min-height: 32px; padding: 0 13px; }
 QLabel[MetricValue="true"] { font-size: 22px; }
 QLabel#EmptyTitle { font-size: 15px; }
 
-/* 44px 融合标题栏（无边框模式）；原生标题栏回退时该栏作为应用顶栏。 */
-QFrame#TitleBar {
-    background: $bg_alt;
-    border: none;
-    border-bottom: 1px solid $border;
-}
-QLabel#TitleBrandMark {
-    background: transparent;
-}
-QLabel#TitleBrandText {
-    font-size: 13px;
-    font-weight: 600;
-    color: $text;
-}
+/* 全局运行状态胶囊（位于侧栏底部，不占顶部横幅） */
 QFrame#GlobalStatusPill {
     background: $surface;
     border: 1px solid $border;
-    border-radius: 11px;
+    border-radius: 8px;
 }
 QFrame#GlobalStatusPill QLabel {
     font-size: 11px;
@@ -1312,27 +1287,6 @@ QFrame#GlobalStatusPill[state="recording"] {
     border-color: $danger;
 }
 QFrame#GlobalStatusPill[state="recording"] QLabel { color: $danger; }
-QPushButton[titleBarButton="true"] {
-    background: transparent;
-    border: none;
-    border-radius: 0;
-    min-height: 44px;
-    max-height: 44px;
-    padding: 0;
-    color: $text_secondary;
-    font-size: 13px;
-}
-QPushButton[titleBarButton="true"]:hover { background: $hover; color: $text; }
-QPushButton[titleBarButton="close"]:hover { background: #D94A43; color: #FFFFFF; }
-QLabel#TitlePrototypeTag {
-    font-size: 10px;
-    color: $warning;
-    background: $warning_soft;
-    border: 1px solid $warning;
-    border-radius: 8px;
-    padding: 2px 7px;
-}
-
 /* 直播监控卡片与真实封面 / 头像 */
 QFrame#MonitorTile {
     background: $surface;

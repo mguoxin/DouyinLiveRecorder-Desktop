@@ -311,10 +311,8 @@ class StatsPage(QWidget):
         layout.addWidget(
             PageHeader(
                 "统计",
-                f"版本 {__version__} · Schema {service.schema_version} · "
-                "录制成功率、容量构成、主播录制与进程资源（只读统计）",
+                "录制成功率、容量构成与资源使用统计。",
                 [self.btn_update, self.btn_export, self.btn_refresh],
-                eyebrow="Statistics",
             )
         )
 

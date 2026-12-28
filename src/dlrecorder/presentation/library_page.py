@@ -371,9 +371,8 @@ class LibraryPage(QWidget):
         layout.addWidget(
             PageHeader(
                 "录制库",
-                "检索、筛选、容量统计与一致性检查；删除操作始终需要确认。",
+                "检索、筛选录制文件并检查完整性。",
                 [self.btn_refresh, self.btn_scan, self.btn_open_dir, self.btn_more],
-                eyebrow="Recording Library",
             )
         )
 

@@ -225,7 +225,7 @@ class MonitorPage(QWidget):
         layout.addWidget(
             PageHeader(
                 "直播监控",
-                "直播中显示真实直播封面；未开播仅显示头像与状态，绝不以头像冒充封面。",
+                "查看主播直播状态与真实直播封面。",
                 [self.btn_manage],
             )
         )
@@ -327,7 +327,7 @@ class PostProcessPage(QWidget):
         layout.addWidget(
             PageHeader(
                 "自动封装",
-                "查看录制完成后的自动封装进度、输出文件与失败原因；不改变原始录制文件。",
+                "查看自动封装进度、输出文件与失败原因。",
                 [self.btn_refresh],
             )
         )
@@ -489,7 +489,7 @@ class AboutPage(QWidget):
         outer.addWidget(
             PageHeader(
                 "关于",
-                "抖音直播录制 Windows 桌面版：本地监控、录制、自动封装与数据管理。",
+                "版本、数据目录与第三方组件许可信息。",
             )
         )
 

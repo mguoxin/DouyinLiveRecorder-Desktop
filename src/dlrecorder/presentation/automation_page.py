@@ -335,8 +335,7 @@ class AutomationPage(QWidget):
         layout.addWidget(
             PageHeader(
                 "自动化",
-                "按直播间设置定时监控/录制、磁盘预警、自动归档与录制后处理；"
-                "规则在后台执行并保留历史。",
+                "管理直播间的定时监控、归档与录制后处理规则。",
                 [
                     self.btn_refresh,
                     self.btn_delete,
@@ -344,7 +343,6 @@ class AutomationPage(QWidget):
                     self.btn_edit,
                     self.btn_add,
                 ],
-                eyebrow="Automation",
             )
         )
 

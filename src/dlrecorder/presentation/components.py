@@ -84,7 +84,7 @@ class ThemedDialog(QDialog):
 
 
 class PageHeader(QFrame):
-    """统一页面头：eyebrow + 标题 + 说明 + 右侧操作区。"""
+    """统一页面头：简洁标题 + 说明 + 右侧操作区。"""
 
     def __init__(
         self,
@@ -102,11 +102,8 @@ class PageHeader(QFrame):
 
         title_box = QVBoxLayout()
         title_box.setContentsMargins(0, 0, 0, 0)
-        title_box.setSpacing(3)
-        if eyebrow:
-            eyebrow_label = QLabel(eyebrow.upper())
-            eyebrow_label.setObjectName("PageEyebrow")
-            title_box.addWidget(eyebrow_label)
+        title_box.setSpacing(2)
+        # eyebrow 参数仅保留向后兼容，不再渲染装饰性眉题。
         self.title_label = QLabel(title)
         self.title_label.setObjectName("PageTitle")
         title_box.addWidget(self.title_label)
