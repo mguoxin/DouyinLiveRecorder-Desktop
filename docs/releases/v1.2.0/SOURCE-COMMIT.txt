@@ -1,0 +1,28 @@
+DouyinLiveRecorder-Desktop v1.2.0 发布来源记录
+================================================
+
+Project: DouyinLiveRecorder-Desktop
+Version: v1.2.0
+Tag: v1.2.0 (annotated tag)
+Source commit: 75e61a95b8c1e5df2a851ecf2a739fed23cae4e0
+Source commit date: 2026-12-28T11:16:04+08:00
+Release branch: develop/v1.2 (remote origin/develop/v1.2); default branch master fast-forwarded to the release/docs commits
+Candidate base: v1.2.0-rc.1, source commit c487408cbb3923ca05ec3f03febfd82df41faf50
+Candidate ZIP (preserved, unchanged): 246EA7637620EE867F74E93121C2AA97B2DF2FB1122CAF0F08BD35E0A7CB2EE0
+
+Build: build\build.ps1 (PyInstaller 6.22.3, Windows x64 onedir)
+Source tree at build time: clean working tree at 75e61a95b8c1e5df2a851ecf2a739fed23cae4e0
+Build output EXE timestamp (UTC): 2026-12-28T03:18:38Z
+Release ZIP timestamp (UTC): 2026-12-28T03:19:55Z
+
+Release ZIP: DouyinLiveRecorder-v1.2.0-win64.zip
+Size: 114027523 bytes
+SHA-256: 98C0598DDC21C35722B68C6B74C3E4DB021595A804E9831180EEAC4C653983C0
+
+Core EXE: DouyinLiveRecorder/DouyinLiveRecorder.exe (inside release ZIP)
+Size: 6024032 bytes
+FileVersion: 1.2.0.0
+ProductVersion: 1.2.0
+SHA-256: 9A911D0A67E9147B99EDED180AFE6E7B053D70205054D3F082F01A45A03F3708
+
+Note: This SOURCE-COMMIT.txt, SHA256SUMS.txt, release notes, KNOWN-ISSUES.md and V1.2.0_RELEASE_REPORT.md were committed after the annotated tag was placed on the build commit 75e61a95b8c1e5df2a851ecf2a739fed23cae4e0. The v1.2.0 tag intentionally points to the exact source commit from which the release ZIP was built.
