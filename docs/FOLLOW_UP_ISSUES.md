@@ -1,4 +1,7 @@
-# DouyinLiveRecorder-Desktop 0.1.0 后续问题清单
+# DouyinLiveRecorder-Desktop 0.1.0 后续问题清单（历史档案）
+
+> **状态说明**：本文件是 0.1.0 发布时的问题清单，保留用于历史追踪，不代表 v1.2.0 当前状态。
+> 当前版本功能、已知问题与封面验证说明请见 `README.md`、`CHANGELOG.md` 与 `docs/releases/v1.2.0/KNOWN-ISSUES.md`。
 
 - 建立日期：2026-11-18
 - 对应发布版本：0.1.0（Git Tag `v0.1.0`）

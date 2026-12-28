@@ -1,0 +1,8 @@
+blank_issues_enabled: false
+contact_links:
+  - name: "安全问题（请勿公开提交细节）"
+    url: "https://github.com/mguoxin/DouyinLiveRecorder-Desktop/blob/master/SECURITY.md"
+    about: "查看漏洞/凭据泄露的报告方式；不要在公开 Issue 中粘贴 Cookie、Token 或个人数据。"
+  - name: "使用文档与常见问题"
+    url: "https://github.com/mguoxin/DouyinLiveRecorder-Desktop/blob/master/docs/user/FAQ.md"
+    about: "安装、使用、配置、数据备份与故障排查文档。"

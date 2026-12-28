@@ -1,0 +1,26 @@
+# 项目文档索引
+
+- 面向用户：
+  - [安装指南](user/INSTALL.md)
+  - [使用指南](user/USAGE.md)
+  - [配置指南](user/CONFIGURATION.md)
+  - [常见问题](user/FAQ.md)
+  - [故障排查](user/TROUBLESHOOTING.md)
+  - [数据与备份恢复](user/DATA_AND_BACKUP.md)
+- 开发与发布：
+  - [架构说明](dev/ARCHITECTURE.md)
+  - [开发环境与依赖](dev/DEVELOPMENT.md)
+  - [构建、发布与回滚](dev/BUILD_AND_RELEASE.md)
+  - [测试指南](dev/TESTING.md)
+  - [录制引擎集成](dev/RECORDING_ENGINE.md)
+  - [FFmpeg 生命周期管理](dev/FFMPEG_LIFECYCLE.md)
+  - [数据库结构](dev/DATABASE.md)
+- v1.2.0 发布资料：
+  - [发布说明](releases/v1.2.0/V1.2.0-RELEASE-NOTES.md)
+  - [已知问题与封面验证说明](releases/v1.2.0/KNOWN-ISSUES.md)
+  - 截图：`docs/screenshots/release-1.2.0/`
+- 历史与审计档案（保留，不作为当前状态依据）：
+  - [项目状态记录](PROJECT_STATUS.md)
+  - [v1.1.0 发布说明](releases/v1.1.0/V1.1.0-RELEASE-NOTES.md)
+  - `docs/design/UI2_P2_ACCEPTANCE_REPORT.md`（v1.2.0-rc.1 候选验收）
+  - `docs/audit/`、`docs/FOLLOW_UP_ISSUES.md`（历史材料）

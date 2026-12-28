@@ -1,25 +1,25 @@
 # 项目开发状态记录
 
-更新时间：2026-12-27（接管基线更新）
+更新时间：2026-12-28（v1.2.0 正式发布更新）
 
 项目：DouyinLiveRecorder-Desktop（Windows 抖音直播监控与录制）
 维护方式：每个有意义的开发阶段结束时更新；以实际代码和测试结果为准。
 
-## 0. 当前基线（2026-12-27 接管更新）
+## 0. 当前基线（2026-12-28 v1.2.0 正式发布）
 
-> 说明：本文件下方 §0Z 及以后为 2026-11-29～12-05 的历史记录（v1.0.0 / rc.4 时期），仅作档案保留，状态已过时。
-> 接管后的当前事实以本节和 `docs/audit/LEAD_TAKEOVER_AUDIT_20261227.md`、`docs/audit/LEAD_ROADMAP_20261227.md` 为准。
+> 说明：本文件下方 §0Z 及以后为历史阶段记录（v1.1.1-rc.2 / v1.0.0 / rc.4 / 0.3.1 时期），仅作档案保留，状态已过时。
+> 当前事实以本节、`CHANGELOG.md`、`V1.2.0_RELEASE_REPORT.md` 与 `docs/releases/v1.2.0/` 为准。
 
 | 项 | 当前值 | 证据 |
 | --- | --- | --- |
-| 正式版本 | v1.1.0（tag `v1.1.0` → `64aac64`，2026-12-18） | `02-Releases/Stable/v1.1.0/`（哈希已复核） |
-| 候选版本 | v1.1.1-rc.2（开发中，未打 tag、未发布；上一候选 rc.1 保留不动） | `CHANGELOG.md` |
-| 开发分支 | `develop/v1.2`（基线标签 `baseline-20261227` → `bd02862`） | `git log` |
-| 数据库 | SQLite Schema V5 | `infrastructure/db.py` |
-| 核心链路 | 监控 → 自动录制 → 自动封装 → 历史/录制库/统计；另有 9 页桌面 UI、双主题、托盘 | 审计报告 §3 |
-| 真实直播证据 | v1.1.0 单房间 62 分钟闭环 PASS（独立复核哈希/解码/DB）；v1.1.1-rc.1 真实开播闭环 BLOCKED（等待授权房间开播） | `docs/audit/REAL_LIVE_SMOKE_TEST.md`、审计报告 §4 |
-| 自动化回归 | 714 passed / 0 failed / 0 skipped（2026-12-27 最终代码连续两次全量：242.64s、246.44s） | `_audit/lead_audit_20261227/fix_pytest_full_run4.log`、`fix_pytest_full_run5.log` |
-| 当前限制 | 真实多房间并发、24h 长稳、当前版本真实断网续录、升级/回滚/卸载、其他 DPI、安装器/自动更新未验证 | 路线图 §7 |
+| 正式版本 | v1.2.0（2026-12-28 正式发布；由 v1.2.0-rc.1 正式定版） | Release `v1.2.0`、`CHANGELOG.md`、EXE 版本资源 |
+| 候选基线 | v1.2.0-rc.1（源码 `c487408`；候选包、审计证据与部署记录保留，不删除） | `docs/design/UI2_P2_ACCEPTANCE_REPORT.md` |
+| 开发分支 | `develop/v1.2`（发布后快进同步 `master`；历史分支/标签保留） | `git log` / GitHub |
+| 数据库 | SQLite Schema V5（v1.2.0 无 Schema 变更；封面为侧车文件） | `infrastructure/db.py`、`docs/dev/DATABASE.md` |
+| 核心链路 | 监控 → 自动录制 → 自动无损封装 → 历史/录制库/统计；UI 2.0 12 视图、三态主题、原生标题栏、封面缓存 | `docs/dev/ARCHITECTURE.md` |
+| 核心功能验收 | 正式发布包在隔离生产数据副本通过自动监控/自动录制/任务/自动封装/历史/主题/封面失败降级/重启；实际 EXE 启动/标题/优雅关闭通过 | `V1.2.0_RELEASE_REPORT.md`、`06-Acceptance/` |
+| 自动化回归 | **726 passed / 0 failed / 0 skipped（239.09s，2026-12-28 正式定版全量重跑）** | `V1.2.0_RELEASE_REPORT.md`、`06-Acceptance/release-v1.2.0/full_tests_v120.log` |
+| 当前限制 | 真实授权在线直播间封面端到端 **BLOCKED**（授权房间验证时均未开播）；未签名；24h 长稳、Windows 10、低配 i3/4GB、多显示器当前版本未重新验收；真实直播录制未在 v1.2.0 重跑 | `docs/releases/v1.2.0/KNOWN-ISSUES.md` |
 
 ## 0Z. v1.1.0-rc.4 架构加固候选（2026-12-05，未转为正式版）
 

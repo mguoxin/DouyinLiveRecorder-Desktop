@@ -1,0 +1,66 @@
+name: "Bug 报告 / 故障反馈"
+description: "报告程序崩溃、录制失败、界面异常或数据问题"
+title: "[Bug] "
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        感谢反馈！提交前请先查看 [FAQ](https://github.com/mguoxin/DouyinLiveRecorder-Desktop/blob/master/docs/user/FAQ.md) 与 [故障排查](https://github.com/mguoxin/DouyinLiveRecorder-Desktop/blob/master/docs/user/TROUBLESHOOTING.md)。
+        **请勿粘贴 Cookie、`douyin_cookie.bin`、带签名参数的完整直播流 URL、个人数据库或未授权录制内容。**
+  - type: input
+    id: version
+    attributes:
+      label: 程序版本
+      placeholder: "例如 v1.2.0（窗口标题或“关于”页）"
+    validations:
+      required: true
+  - type: input
+    id: windows
+    attributes:
+      label: Windows 版本与缩放
+      placeholder: "例如 Windows 11 23H2 x64，150% DPI"
+    validations:
+      required: true
+  - type: dropdown
+    id: area
+    attributes:
+      label: 问题类型
+      options:
+        - 安装 / 启动
+        - 添加主播 / 解析
+        - 监控 / 自动录制
+        - 自动封装 / 录制历史 / 录制库
+        - 界面 / 主题
+        - 封面 / 头像显示
+        - 数据 / 备份恢复
+        - 其他
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: 复现步骤
+      placeholder: "1. 打开... 2. 添加... 3. 观察到..."
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: 期望结果与实际结果
+      placeholder: "期望...；实际..."
+    validations:
+      required: true
+  - type: textarea
+    id: logs
+    attributes:
+      label: 脱敏日志或截图
+      description: "可提供 data/logs/app.log 对应时间段片段；提交前请移除个人路径、Cookie、Token、带签名 URL 等敏感信息。"
+      render: text
+  - type: checkboxes
+    id: privacy
+    attributes:
+      label: 隐私确认
+      options:
+        - label: "我已确认内容中不包含 Cookie、Token、带签名流 URL、个人数据库或未授权录制内容"
+          required: true
