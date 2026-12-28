@@ -1,33 +1,33 @@
 <p align="center">
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="assets/brand/readme-banner-dark.png">
-    <img src="assets/brand/readme-banner-light.png" alt="DouyinLiveRecorder-Desktop v1.2.0" width="100%">
+    <img src="assets/brand/readme-banner-light.png" alt="DouyinLiveRecorder-Desktop v1.2.1" width="100%">
   </picture>
 </p>
 
 <p align="center">
-  <a href="https://github.com/mguoxin/DouyinLiveRecorder-Desktop/releases/tag/v1.2.0"><img alt="Release v1.2.0" src="https://img.shields.io/badge/release-v1.2.0-2563EB?style=flat-square"></a>
+  <a href="https://github.com/mguoxin/DouyinLiveRecorder-Desktop/releases/tag/v1.2.1"><img alt="Release v1.2.1" src="https://img.shields.io/badge/release-v1.2.1-2563EB?style=flat-square"></a>
   <img alt="Windows 10/11 x64" src="https://img.shields.io/badge/Windows%2010%2F11-x64-475569?style=flat-square">
   <a href="LICENSE"><img alt="License MIT" src="https://img.shields.io/badge/license-MIT-16A34A?style=flat-square"></a>
 </p>
 
 **DouyinLiveRecorder-Desktop** 是一个面向 Windows 用户的抖音直播监控与录制桌面工具。把关心的主播加进列表后，程序会按间隔检查是否开播，开播后自动录制，结束后用 FFmpeg 无损封装成 MP4；主播、录制任务、历史记录、日志和本地数据都在同一个窗口里管理。
 
-**当前稳定版：v1.2.0**（2026-12-28 发布）。这是由已通过验收的 `v1.2.0-rc.1` 正式定版的版本。
+**当前稳定版：v1.2.1**（2026-12-28 发布）。这是基于 v1.2.0 的界面修订版：移除原生标题栏下方重复的 44px 顶部横幅，把全局运行状态整合到侧栏底部，并精简页面标题说明；核心功能与数据兼容 v1.2.0。
 
 <p align="center">
-  <a href="https://github.com/mguoxin/DouyinLiveRecorder-Desktop/releases/download/v1.2.0/DouyinLiveRecorder-v1.2.0-win64.zip"><b>下载 Windows x64 发布包</b></a>
+  <a href="https://github.com/mguoxin/DouyinLiveRecorder-Desktop/releases/download/v1.2.1/DouyinLiveRecorder-v1.2.1-win64.zip"><b>下载 Windows x64 发布包</b></a>
   &nbsp;·&nbsp;
-  <a href="https://github.com/mguoxin/DouyinLiveRecorder-Desktop/releases/tag/v1.2.0">发布页 / SHA256SUMS</a>
+  <a href="https://github.com/mguoxin/DouyinLiveRecorder-Desktop/releases/tag/v1.2.1">发布页 / SHA256SUMS</a>
   &nbsp;·&nbsp;
   <a href="#快速开始">快速开始</a>
   &nbsp;·&nbsp;
   <a href="CHANGELOG.md">更新日志</a>
 </p>
 
-![v1.2.0 总览页面（浅色主题）](docs/screenshots/release-1.2.0/01-overview-light.png)
+![v1.2.1 总览页面（浅色主题）](docs/screenshots/release-1.2.1/01-overview-light.png)
 
-<sub>v1.2.0 正式版在实际 Windows 环境运行时的窗口截图（浅色主题）。截图使用隔离的公共演示数据目录，只包含 3 个明确标注“演示主播”的暂停监控房间；没有接入真实在线直播，也没有构造开播、录制或封装记录。</sub>
+<sub>v1.2.1 正式版在实际 Windows 环境运行时的窗口截图（浅色主题）。截图使用隔离的公共演示数据目录，只包含 3 个明确标注“演示主播”的暂停监控房间；没有接入真实在线直播，也没有构造开播、录制或封装记录。</sub>
 
 ## 它能帮你做什么
 
@@ -48,33 +48,33 @@
 - **自动无损封装**：录制结束后用 FFmpeg `-c copy` 封装为 MP4，不兼容时回退 MKV；默认保留原始文件。封装失败会保留源文件和失败原因，可在录制历史中重试。
 - **录制历史与录制库**：查看每次录制的时间、时长、文件大小、原始/封装文件和封装状态；支持打开或定位文件、重试封装，以及标签、收藏、备注和主播档案管理。删除主播不会删除历史和录制文件。
 - **直播封面与主播头像**：只有确认直播中才展示直播间封面，未开播只显示主播头像；封面在后台下载和缓存，失败了显示占位，不用头像冒充封面。录制开始时会异步保存一份历史封面快照。
-- **界面与主题**：UI 2.0 共 12 个视图——总览、主播管理、直播监控、录制任务、录制历史、自动封装、录制库、自动化、统计、运行日志、设置、关于。支持深色、浅色和跟随系统三种主题。
+- **界面与主题**：UI 2.0 共 12 个视图——总览、主播管理、直播监控、录制任务、录制历史、自动封装、录制库、自动化、统计、运行日志、设置、关于。支持深色、浅色和跟随系统三种主题；使用 Windows 原生标题栏，侧栏底部显示全局运行状态，不再保留重复的顶部横幅。
 - **数据与诊断**：磁盘最低剩余空间保护、SQLite 一致性备份与恢复、日志敏感信息脱敏、可选 Cookie（Windows DPAPI 本机加密，不写入数据库或日志）。
 
 ## 界面一览
 
-下面 8 张截图全部来自 v1.2.0 正式版生产 EXE 在 Windows 上的实际运行窗口（PrintWindow 采集），使用隔离的公共演示数据目录；截图中的 3 个房间均处于暂停监控状态，没有真实在线直播、真实主播数据、录制任务或录制成功记录，因此监控、录制任务、历史和封装页展示的是真实空闲状态。待有获得授权的实时直播环境后，可再补充真实开播与封面场景的截图。
+下面 8 张截图全部来自 v1.2.1 正式版生产 EXE 在 Windows 上的实际运行窗口（PrintWindow 采集），使用隔离的公共演示数据目录；截图中的 3 个房间均处于暂停监控状态，没有真实在线直播、真实主播数据、录制任务或录制成功记录，因此监控、录制任务、历史和封装页展示的是真实空闲状态。待有获得授权的实时直播环境后，可再补充真实开播与封面场景的截图。
 
 | 总览（深色） | 主播管理 |
 | --- | --- |
-| ![总览深色主题](docs/screenshots/release-1.2.0/02-overview-dark.png) | ![主播管理](docs/screenshots/release-1.2.0/03-rooms-light.png) |
+| ![总览深色主题](docs/screenshots/release-1.2.1/02-overview-dark.png) | ![主播管理](docs/screenshots/release-1.2.1/03-rooms-light.png) |
 | **直播监控**（深色） | **录制任务** |
-| ![直播监控深色主题](docs/screenshots/release-1.2.0/04-monitor-dark.png) | ![录制任务](docs/screenshots/release-1.2.0/05-record-tasks-light.png) |
+| ![直播监控深色主题](docs/screenshots/release-1.2.1/04-monitor-dark.png) | ![录制任务](docs/screenshots/release-1.2.1/05-record-tasks-light.png) |
 | **录制历史** | **自动封装** |
-| ![录制历史](docs/screenshots/release-1.2.0/06-history-light.png) | ![自动封装](docs/screenshots/release-1.2.0/07-postprocess-light.png) |
+| ![录制历史](docs/screenshots/release-1.2.1/06-history-light.png) | ![自动封装](docs/screenshots/release-1.2.1/07-postprocess-light.png) |
 | **设置** | **关于演示数据与截图** |
-| ![设置](docs/screenshots/release-1.2.0/08-settings-light.png) | 演示主播仅用于展示界面；历史与封装页没有构造记录。真实直播录制与在线封面验证的当前边界见下方[已知问题](#已知问题与功能边界)。 |
+| ![设置](docs/screenshots/release-1.2.1/08-settings-light.png) | 演示主播仅用于展示界面；历史与封装页没有构造记录。真实直播录制与在线封面验证的当前边界见下方[已知问题](#已知问题与功能边界)。 |
 
 ## 下载与安装
 
-1. 打开 [v1.2.0 Release 页面](https://github.com/mguoxin/DouyinLiveRecorder-Desktop/releases/tag/v1.2.0)，下载 `DouyinLiveRecorder-v1.2.0-win64.zip` 和 `SHA256SUMS.txt`。
+1. 打开 [v1.2.1 Release 页面](https://github.com/mguoxin/DouyinLiveRecorder-Desktop/releases/tag/v1.2.1)，下载 `DouyinLiveRecorder-v1.2.1-win64.zip` 和 `SHA256SUMS.txt`。
 2. 可选但建议：在 PowerShell 里核对 ZIP 的 SHA-256，结果应与 `SHA256SUMS.txt` 一致。
 
    ```powershell
-   Get-FileHash .\DouyinLiveRecorder-v1.2.0-win64.zip -Algorithm SHA256
+   Get-FileHash .\DouyinLiveRecorder-v1.2.1-win64.zip -Algorithm SHA256
    ```
 
-   v1.2.0 ZIP 的 SHA-256 为 `98C0598DDC21C35722B68C6B74C3E4DB021595A804E9831180EEAC4C653983C0`。
+   v1.2.1 ZIP 的 SHA-256、文件大小与核心 EXE 哈希以 Release 附件 `SHA256SUMS.txt` 为准。
 3. 把 ZIP 解压到任意**当前用户可写**的目录（不要放在 `C:\Program Files` 等受保护目录，也不要在压缩包预览里直接运行）。
 4. 进入 `DouyinLiveRecorder\`，双击 `DouyinLiveRecorder.exe`。这是便携版：不需要安装 Python、FFmpeg 或 .NET，也不会写注册表。
 
@@ -156,22 +156,22 @@ data\
 
 ## 已知问题与功能边界
 
-- **真实授权在线直播间封面端到端验证：`BLOCKED`（尚未完成）**。已经确认的部分：解析响应里封面与头像字段的区分、仅直播中保留封面字段、CDN 图片下载（真实请求返回 HTTP 200、JPEG 可解码、与头像哈希不同）、本地缓存/更新/离线清除/失败占位/录制快照的单元测试，以及“封面地址不可达不影响录制业务”的降级验证。但此前获得授权的测试直播间在验证时全部未开播，因此**“直播中的目标房间直接返回 `cover` 字段 → 缓存 → 直播监控页展示 → 录制历史快照”的完整链路还没有在真实在线授权直播间确认**。没有用模拟数据或头像冒充真实封面；后续有在线授权房间时可独立补验并更新本文档。详见 [v1.2.0 已知问题](docs/releases/v1.2.0/KNOWN-ISSUES.md)。
+- **真实授权在线直播间封面端到端验证：`BLOCKED`（尚未完成）**。已经确认的部分：解析响应里封面与头像字段的区分、仅直播中保留封面字段、CDN 图片下载（真实请求返回 HTTP 200、JPEG 可解码、与头像哈希不同）、本地缓存/更新/离线清除/失败占位/录制快照的单元测试，以及“封面地址不可达不影响录制业务”的降级验证。但此前获得授权的测试直播间在验证时全部未开播，因此**“直播中的目标房间直接返回 `cover` 字段 → 缓存 → 直播监控页展示 → 录制历史快照”的完整链路还没有在真实在线授权直播间确认**。没有用模拟数据或头像冒充真实封面；后续有在线授权房间时可独立补验并更新本文档。详见 [v1.2.1 已知问题](docs/releases/v1.2.1/KNOWN-ISSUES.md)。
 - **历史封面快照清理**：删除录制记录会把媒体文件移入回收站，但不会同步清理 `data\covers\recordings\{recording_id}.jpg`。不影响录制和数据完整性，可手动删除对应文件。
 - **未签名 EXE**：未做 Windows 代码签名，首次运行可能触发 SmartScreen 提示。
-- **当前验证范围**：v1.2.0 正式包完成了版本资源、启动/退出、核心录制链路、重启恢复和自动封装验收，但录制链路使用 Mock 解析器 + 本地合成流 + 包内真实 FFmpeg，**不代表已重新完成真实抖音主播录制**。历史上的 v1.1.0 曾完成 62 分钟真实直播闭环，不能代替 v1.2.0 的验证。24 小时长稳、Windows 10 真机、低配 i3/4GB 和多显示器也尚未在本版本重新验收。
+- **当前验证范围**：v1.2.1 正式包在 v1.2.0 基础上重新完成版本资源、启动/退出、核心录制链路、重启恢复和自动封装验收，但录制链路使用 Mock 解析器 + 本地合成流 + 包内真实 FFmpeg，**不代表已重新完成真实抖音主播录制**。历史上的 v1.1.0 曾完成 62 分钟真实直播闭环，不能代替 v1.2.1 的验证。v1.2.1 额外在真实运行界面验收了 12 个视图、深浅主题、100%–200% DPI、窗口最大化/还原/缩放与紧凑侧栏。24 小时长稳、Windows 10 真机、低配 i3/4GB 和多显示器也尚未在本版本重新验收。
 - **解析依赖公开接口**：抖音公开接口或签名规则变化时可能需要更新解析逻辑；解析失败不会误开录制。
 - **便携版数据风险**：直接删除程序目录会一并删除 `data\` 里的数据库、历史与录制文件；卸载前请先备份。
-- 早期版本的历史问题清单见 [docs/FOLLOW_UP_ISSUES.md](docs/FOLLOW_UP_ISSUES.md)；当前版本的已知问题以本节、[KNOWN-ISSUES.md](docs/releases/v1.2.0/KNOWN-ISSUES.md) 和 Release Notes 为准。
+- 早期版本的历史问题清单见 [docs/FOLLOW_UP_ISSUES.md](docs/FOLLOW_UP_ISSUES.md)；当前版本的已知问题以本节、[KNOWN-ISSUES.md](docs/releases/v1.2.1/KNOWN-ISSUES.md) 和 Release Notes 为准。
 
 ## 版本与更新
 
-- 当前正式版：[v1.2.0 Release](https://github.com/mguoxin/DouyinLiveRecorder-Desktop/releases/tag/v1.2.0)
+- 当前正式版：[v1.2.1 Release](https://github.com/mguoxin/DouyinLiveRecorder-Desktop/releases/tag/v1.2.1)
 - 完整变更记录：[CHANGELOG.md](CHANGELOG.md)
-- v1.2.0 发布说明：[V1.2.0-RELEASE-NOTES.md](docs/releases/v1.2.0/V1.2.0-RELEASE-NOTES.md)
-- v1.2.0 已知问题：[KNOWN-ISSUES.md](docs/releases/v1.2.0/KNOWN-ISSUES.md)
+- v1.2.1 发布说明：[V1.2.1-RELEASE-NOTES.md](docs/releases/v1.2.1/V1.2.1-RELEASE-NOTES.md)
+- v1.2.1 已知问题：[KNOWN-ISSUES.md](docs/releases/v1.2.1/KNOWN-ISSUES.md)
 
-v1.2.0 由 `v1.2.0-rc.1` 正式定版：版本元数据、Windows EXE 文件版本、窗口标题、安装包名、文档、Tag 和 GitHub Release 全部统一为 `v1.2.0`，并在正式构建上重新做了回归与验收。UI 2.0、三态主题、自动监控/录制/封装和封面后端等主要能力在候选版已经存在，属于正式版继承而非本次新增。
+v1.2.1 基于 v1.2.0 修复了正式版遗留的顶部横幅问题：移除 44px 内嵌 `TitleBar` 横幅与重复版本标签，把全局运行状态整合到侧栏底部，精简页面标题区，并重新构建/回归/验收发布包。v1.2.0 的 Tag、Release 资产和历史文档保持原样，用于追溯与回滚。
 
 ## 文档
 

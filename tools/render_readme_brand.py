@@ -99,7 +99,8 @@ def draw_banner(renderer: QSvgRenderer, path: Path, dark: bool, latin: str, cjk:
     pill_font = QFont(cjk)
     pill_font.setPixelSize(20)
     pill_font.setWeight(QFont.Weight.DemiBold)
-    pill_text = "v1.2.0 正式版"
+    version = (ROOT / "VERSION.txt").read_text(encoding="utf-8").strip()
+    pill_text = f"v{version} 正式版"
     pill_w = QFontMetricsF(pill_font).horizontalAdvance(pill_text) + 34
     pill_rect = QRectF(tx + title_w + 26, 76, pill_w, 40)
     p.setPen(Qt.PenStyle.NoPen)

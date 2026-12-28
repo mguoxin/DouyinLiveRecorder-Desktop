@@ -1,6 +1,6 @@
 # 数据库结构（Schema v5）
 
-数据库为 SQLite（WAL 模式），默认位于 `data\app.db`；连接使用 `check_same_thread=False + RLock`，写事务由调用方管理。**v1.2.0 沿用 Schema v5，未修改数据库 Schema**；历史封面使用 `data\covers\recordings\{recording_id}.jpg` 侧车文件，不新增列。
+数据库为 SQLite（WAL 模式），默认位于 `data\app.db`；连接使用 `check_same_thread=False + RLock`，写事务由调用方管理。**v1.2.1 继续沿用 Schema v5，未修改数据库 Schema**；历史封面使用 `data\covers\recordings\{recording_id}.jpg` 侧车文件，不新增列。
 
 ## 1. 表清单
 

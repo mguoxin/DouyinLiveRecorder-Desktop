@@ -23,7 +23,7 @@ $env:PYTHONDONTWRITEBYTECODE = "1"
 .\.venv\Scripts\python.exe -m pytest tests/test_recording_service.py tests/test_postprocess_service.py tests/test_recording_library.py -q
 
 # UI 2.0 页面、主题、封面
-.\.venv\Scripts\python.exe -m pytest tests/test_ui2_pages.py tests/test_ui_theme.py tests/test_cover_service.py tests/test_ui_ux_v110.py -q
+.\.venv\Scripts\python.exe -m pytest tests/test_ui2_pages.py tests/test_ui_theme.py tests/test_cover_service.py tests/test_ui_ux_v110.py tests/test_ui_v121_layout.py -q
 
 # 应用启动/关闭、备份恢复
 .\.venv\Scripts\python.exe -m pytest tests/test_app.py tests/test_backup.py -q
@@ -54,6 +54,6 @@ $env:PYTHONDONTWRITEBYTECODE = "1"
 
 ## 5. 当前已知验证边界
 
-- 真实授权在线直播间封面端到端：**BLOCKED**（授权测试房间验证时均未开播；详见 `docs/releases/v1.2.0/KNOWN-ISSUES.md`）。
+- 真实授权在线直播间封面端到端：**BLOCKED**（授权测试房间验证时均未开播；详见 `docs/releases/v1.2.1/KNOWN-ISSUES.md`）。
 - 24 小时长稳、Windows 10、低配 i3/4GB 真机、多显示器：当前版本未重新验证。
-- 真实直播录制：历史上 v1.0.0/v1.1.0 已有 62 分钟级闭环证据；v1.2.0 正式包验收使用 Mock 解析器 + 内置真实 FFmpeg，不代表已重新完成真实主播录制。
+- 真实直播录制：历史上 v1.0.0/v1.1.0 已有 62 分钟级闭环证据；v1.2.0/v1.2.1 正式包验收使用 Mock 解析器 + 内置真实 FFmpeg，不代表已重新完成真实主播录制。

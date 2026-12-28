@@ -21,12 +21,12 @@
 
 仓库协作与安全：[CONTRIBUTING.md](../CONTRIBUTING.md) · [SECURITY.md](../SECURITY.md)。
 
-## v1.2.0 发布资料
+## v1.2.1 发布资料
 
-- [发布说明](releases/v1.2.0/V1.2.0-RELEASE-NOTES.md)
-- [已知问题与封面验证说明](releases/v1.2.0/KNOWN-ISSUES.md)
-- [校验文件](releases/v1.2.0/SHA256SUMS.txt) · [源码提交记录](releases/v1.2.0/SOURCE-COMMIT.txt)
-- 界面截图：`docs/screenshots/release-1.2.0/`（8 张，均由 v1.2.0 正式版生产 EXE 在隔离公共演示数据下实际运行窗口采集；演示房间处于暂停监控状态，不包含真实在线直播、录制的真实主播或伪造的录制/封装记录）
+- [发布说明](releases/v1.2.1/V1.2.1-RELEASE-NOTES.md)
+- [已知问题与封面验证说明](releases/v1.2.1/KNOWN-ISSUES.md)
+- [校验文件](releases/v1.2.1/SHA256SUMS.txt) · [源码提交记录](releases/v1.2.1/SOURCE-COMMIT.txt)
+- 界面截图：`docs/screenshots/release-1.2.1/`（8 张，均由 v1.2.1 正式版生产 EXE 在隔离公共演示数据下实际运行窗口采集；演示房间处于暂停监控状态，不包含真实在线直播、录制的真实主播或伪造的录制/封装记录）
 
 | 文件 | 页面 / 主题 |
 | --- | --- |
@@ -44,6 +44,7 @@
 以下内容保留作为历史记录，不作为当前版本状态或功能说明的依据：
 
 - [项目状态记录](PROJECT_STATUS.md)
+- [v1.2.0 发布说明](releases/v1.2.0/V1.2.0-RELEASE-NOTES.md) 与 [v1.2.0 已知问题](releases/v1.2.0/KNOWN-ISSUES.md)（历史版本，Tag/Release 资产保持不变）
 - [v1.1.0 发布说明](releases/v1.1.0/V1.1.0-RELEASE-NOTES.md)
 - `docs/design/UI2_P2_ACCEPTANCE_REPORT.md`（v1.2.0-rc.1 候选验收）
 - `docs/audit/`、`docs/FOLLOW_UP_ISSUES.md` 以及 `docs/` 根目录下的 0.x / 1.0 / 1.1 阶段验收与发布报告

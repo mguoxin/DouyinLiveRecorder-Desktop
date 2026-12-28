@@ -8,20 +8,20 @@
 
 ## 2. 下载
 
-从 GitHub Release 下载 v1.2.0 资产：
+从 GitHub Release 下载 v1.2.1 资产：
 
-- `DouyinLiveRecorder-v1.2.0-win64.zip`
+- `DouyinLiveRecorder-v1.2.1-win64.zip`
 - `SHA256SUMS.txt`（用于校验下载文件）
 - `RELEASE_NOTES.md`（发布说明）
 
-下载地址：<https://github.com/mguoxin/DouyinLiveRecorder-Desktop/releases/tag/v1.2.0>
+下载地址：<https://github.com/mguoxin/DouyinLiveRecorder-Desktop/releases/tag/v1.2.1>
 
 ## 3. 校验下载文件
 
 在 PowerShell 中执行（将路径替换为实际下载路径）：
 
 ```powershell
-Get-FileHash .\DouyinLiveRecorder-v1.2.0-win64.zip -Algorithm SHA256
+Get-FileHash .\DouyinLiveRecorder-v1.2.1-win64.zip -Algorithm SHA256
 ```
 
 将输出哈希与 `SHA256SUMS.txt` 中同名文件的 SHA-256 对比，二者必须完全一致。核对失败请不要运行，重新下载。

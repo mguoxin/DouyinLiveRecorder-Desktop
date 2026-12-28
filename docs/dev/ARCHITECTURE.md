@@ -81,7 +81,7 @@ infrastructure/   SQLite、备份恢复、HTTP/代理、DPAPI、FFmpeg/进程、
 ## 6. UI 2.0 架构
 
 - `presentation/theme.py`：v2 语义色令牌、三态 `ThemeManager`（`dark/light/system`）、40+ 项 QSS 统一覆盖。
-- `presentation/main_window.py`：原生标题栏窗口（不启用 FramelessWindowHint）；44px 应用标题区 + 212px 侧栏（<1100px 收窄为 64px 图标态）；12 视图导航；信号到页面的合并刷新。
+- `presentation/main_window.py`：原生标题栏窗口（不启用 FramelessWindowHint）；不保留顶部横幅，212px 侧栏（<1100px 收窄为 64px 图标态）底部整合全局运行状态胶囊与主题切换；12 视图导航；信号到页面的合并刷新。
 - `presentation/pages.py`、`v2_pages.py`、`overview_page.py`、`library_page.py`、`automation_page.py`、`stats_page.py`：各业务视图。
 - 封面/头像显示严格区分：`CoverService.current_path("cover", room_id)` 与 `current_path("avatar", room_id)` 分目录；未开播不显示封面。
 
